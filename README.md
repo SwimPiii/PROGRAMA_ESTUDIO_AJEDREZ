@@ -1,16 +1,30 @@
-# PROGRAMA_ESTUDIO_AJEDREZ
+# Estudio de ajedrez
 
-Visor y entrenador de ajedrez offline con análisis de Stockfish (MultiPV=3), modo test por posiciones aleatorias y puntuación.
+Entrenador web adaptable a móviles con posiciones extraídas de partidas PGN y análisis local de Stockfish.
 
-- 100% local: sin dependencias externas.
-- Motor Stockfish en Web Worker.
-- Carga PGN, “Posición aleatoria” con intervalo, orientación blanca/negra abajo.
-- Análisis 60s con actualizaciones cada 5s.
-- Modo quiz: compara tu jugada con el Top-3 del motor y puntúa.
+## Entrenar
 
-## Uso
-- Abre `index.html` en el navegador (recomendado servir con un servidor local para evitar restricciones de Web Workers).
-- En Windows con PowerShell: `python -m http.server 8000` y abre http://localhost:8000
+1. Introduce un usuario, el tiempo por ejercicio y el número de ejercicios. Cada nombre identifica un historial; no es una contraseña.
+2. Selecciona una base de partidas PGN. Opcionalmente, limita las posiciones a un intervalo de jugadas, por ejemplo `20-40`. En navegadores compatibles se recuerda el archivo y se puede solicitar permiso para abrirlo de nuevo; en otros se recuerda solo el nombre y hay que seleccionarlo otra vez. El navegador no permite recuperar una ruta arbitraria sin permiso.
+3. Conecta Google Drive para recuperar tu historial y guardar los resultados. El resumen incluye un historial por día. Sin conexión, el progreso se conserva solo en el almacenamiento local de ese navegador.
+4. Empieza la sesión. El reloj comienza después del análisis. Para mover, toca origen y destino; las promociones son a dama. Al acabar, pulsa **Siguiente ejercicio**.
 
-## Notas
-- Se excluye `basededatos.pgn` del repositorio por tamaño (>100MB). Usa tu propio PGN o divide el archivo en fragmentos más pequeños.
+Stockfish analiza hasta tres alternativas. Una jugada es correcta si está a 0,50 peones o menos de la mejor, o si ambas valoraciones indican mate del mismo signo. Se suman 10 puntos por acierto, se restan 10 por error y 20 por tiempo agotado. Las valoraciones se muestran desde el lado que juega. Las flechas verde, amarilla y naranja representan respectivamente la primera, segunda y tercera opción; si hay menos movimientos legales, se muestran los disponibles.
+
+## Google Drive
+
+Se usa el mismo cliente OAuth web que WEB_COMIDAS y la carpeta de Drive configurada en `config.js` (`1H40CnjADjoT5MNb-v5f7WBI65NzCL-bl`). Autoriza una cuenta que tenga acceso a ella. Cada usuario tiene su propio archivo JSON en esa carpeta; el nombre del archivo se deriva del usuario, y el historial también se guarda localmente. Los resultados locales pendientes se combinan con los de Drive al conectar. Si falla la sincronización, se indica y el progreso local queda pendiente para el próximo intento.
+
+Para usar siempre la misma base, conecta Drive, elige el PGN y pulsa **Guardar PGN actual en Drive**. Se sube como `ajedrez_partidas.pgn` mediante bloques; el archivo se carga automáticamente al conectar desde cualquier dispositivo. Todos los usuarios de la carpeta comparten esa base: volver a guardarla la reemplaza. Si eliges otro PGN manualmente, se usa solo para esa sesión salvo que vuelvas a guardarlo en Drive. Con archivos grandes la primera carga y la subida pueden tardar y consumir datos móviles.
+
+El nombre de usuario no protege el historial: cualquiera con acceso a la carpeta y a la aplicación puede usar ese nombre. No utilices el mismo perfil simultáneamente en varios dispositivos: Drive no ofrece aquí bloqueo de escritura y pueden producirse conflictos; sincroniza un dispositivo antes de usar otro. No borres los datos locales hasta confirmar que se han sincronizado.
+
+En Google Cloud deben estar habilitados la API de Drive, la pantalla de consentimiento y los orígenes web autorizados para el cliente de `config.js`. Para GitHub Pages autoriza `https://swimpiii.github.io`; para pruebas locales autoriza `http://localhost:5512`. Si el proyecto OAuth está en pruebas, añade las cuentas necesarias como usuarios de prueba.
+
+## Ejecutar y publicar
+
+Desde esta carpeta ejecuta `python -m http.server 5512` y abre `http://localhost:5512/`. OAuth requiere HTTP o HTTPS, no `file://`.
+
+El workflow de GitHub Actions publica la rama `main` en GitHub Pages. En el repositorio `SwimPiii/PROGRAMA_ESTUDIO_AJEDREZ`, configura **Settings → Pages → Build and deployment → Source: GitHub Actions**. La dirección prevista es `https://swimpiii.github.io/PROGRAMA_ESTUDIO_AJEDREZ/` una vez publicado.
+
+La base de datos PGN no se sube a GitHub. `basededatos.pgn` está excluido del repositorio por su tamaño.

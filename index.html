@@ -1,70 +1,65 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Trainning Chess</title>
-    <link rel="stylesheet" href="styles.css">
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#141b1a">
+  <title>Estudio de ajedrez</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script src="https://apis.google.com/js/api.js" async defer></script>
+  <script src="config.js" defer></script>
+  <script src="drive.js" defer></script>
+  <script type="module" src="chess-bridge.js"></script>
+  <script src="app.js" defer></script>
 </head>
 <body>
-    <div class="container main-flex" style="display: flex; flex-direction: row; gap: 32px; align-items: flex-start; width: 100%; max-width: 1100px; margin: 30px auto; background: #333; border-radius: 12px; box-shadow: 0 4px 24px #0008; padding: 24px 16px 16px 16px;">
-        <div style="flex: 1 1 0; min-width: 340px; max-width: 480px;">
-            <h1>Trainning Chess</h1>
-            <div id="score-bar" style="text-align:center;margin-bottom:8px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:18px;">
-                <span>Puntuación: <span id="score">1000</span></span>
-                <span id="timer" class="timer-badge">00:00</span>
-                <input id="timer-input" type="number" min="5" value="120" style="width:60px;" title="Segundos por ejercicio">
-            </div>
-            <div class="board-wrap">
-                <div id="chessboard"></div>
-                <div id="board-files" class="coord-file"></div>
-                <div id="board-ranks" class="coord-rank"></div>
-            </div>
-            <div class="controls">
-                <button id="btn-db" class="btn btn-outline">Cargar Base de datos</button>
-                <input type="file" id="db-file" style="display:none">
-                <button id="btn-analysis" class="btn btn-primary">Análisis</button>
-                <button id="btn-random" class="btn btn-secondary">Posición aleatoria</button>
-                <input type="text" id="interval" placeholder="Intervalo">
-                <label style="display:flex;align-items:center;gap:8px;user-select:none">
-                    <input type="checkbox" id="black-bottom">
-                    Rotar tablero
-                </label>
-                <label style="display:flex;align-items:center;gap:8px;user-select:none">
-                    <input type="checkbox" id="toggle-log" checked>
-                    Visualizar partida completa
-                </label>
-                <label style="display:flex;align-items:center;gap:8px;user-select:none">
-                    <input type="checkbox" id="toggle-analysis">
-                    Mostrar mejores movimientos
-                </label>
-                
-                <!-- Eliminado control de motor juega -->
-                <div id="db-status" class="db-status"></div>
-            </div>
+  <main class="shell">
+    <header class="topbar"><a class="brand" href="./"><span>♞</span><div>ESTUDIO <small>DE AJEDREZ</small></div></a><span class="eyebrow">ENTRENA TU VISIÓN</span></header>
+    <section id="home" class="home">
+      <div class="intro"><p class="eyebrow">TU ESPACIO DE ENTRENAMIENTO</p><h1>Cada jugada<br><em>cuenta.</em></h1><p>Practica con posiciones de tus partidas y sigue tu progreso, una decisión cada vez.</p></div>
+      <div class="card setup">
+        <div class="section-title"><span>01</span><div><h2>Prepara tu sesión</h2><p>Elige tu perfil y personaliza el entrenamiento.</p></div></div>
+        <label for="username">USUARIO</label>
+        <input id="username" maxlength="80" autocomplete="username" placeholder="Tu nombre de usuario">
+        <p class="hint">Usa el mismo nombre para recuperar tu historial. No es una contraseña.</p>
+        <div class="fields">
+          <div><label for="timer-input">SEGUNDOS POR EJERCICIO</label><input id="timer-input" type="number" min="5" max="3600" value="120" inputmode="numeric"></div>
+          <div><label for="puzzle-count">NÚMERO DE EJERCICIOS</label><input id="puzzle-count" type="number" min="1" max="500" value="10" inputmode="numeric"></div>
         </div>
-        <div class="log-panel" style="flex: 1.2 1 0; min-width: 380px; max-width: 600px; margin-left: 24px;">
-            <div id="log-section">
-                <h2 style="margin-top:0;">Partida completa</h2>
-                <textarea id="debug-log"></textarea>
-            </div>
-            <div id="analysis-section" style="margin-top: 12px;">
-                <h2>Mejores movimientos</h2>
-                <textarea id="analysis-box" readonly></textarea>
-            </div>
+        <label for="interval">INTERVALO DE JUGADAS <span class="optional">OPCIONAL</span></label>
+        <input id="interval" placeholder="Ej. 20-40" inputmode="text">
+        <div class="database"><div><strong>Base de partidas</strong><p id="db-status" role="status">Selecciona un archivo PGN para empezar.</p></div><button id="btn-db" class="button secondary" type="button">Elegir PGN</button><input id="db-file" type="file" accept=".pgn,.txt" hidden></div>
+        <div class="connection"><div><strong>Tu progreso, a salvo</strong><p id="sync-status" role="status">Conecta Drive para recuperar y guardar tu historial.</p></div><button id="connect-drive" class="button secondary" type="button">Conectar Drive</button></div>
+        <button id="save-pgn" class="button secondary wide" type="button" disabled>Guardar PGN actual en Drive</button>
+        <p class="hint">La base guardada es compartida por todos los usuarios de esta carpeta y se carga al conectar Drive. Elegir otro PGN la sustituye solo para esta sesión.</p>
+        <div id="profile-summary" class="profile-summary" aria-live="polite"></div>
+        <details id="history" hidden><summary>Ver historial por día</summary><div id="history-list" class="history-list"></div></details>
+        <button id="start" class="button primary wide" type="button">Comenzar entrenamiento <span>→</span></button>
+        <p id="home-error" class="error" role="alert"></p>
+      </div>
+    </section>
+    <section id="training" hidden>
+      <div class="training-heading"><div><p class="eyebrow">TU ENTRENAMIENTO</p><h1>A pensar.</h1></div><button id="back-home" class="button secondary" type="button">← Inicio</button></div>
+      <div class="training-layout">
+        <div class="card board-card">
+          <div class="stats"><div><span>USUARIO</span><strong id="active-user"></strong></div><div><span>PUNTUACIÓN</span><strong id="score">1000</strong></div><div><span>TIEMPO</span><strong id="timer">00:00</strong></div></div>
+          <p id="training-sync" class="sync-note" role="status"></p>
+          <div class="board-header"><strong id="exercise-label"></strong><label class="rotate"><input id="black-bottom" type="checkbox"> Rotar tablero</label></div>
+          <p id="board-status" class="board-status" role="status"></p>
+          <div class="board-wrap"><div id="chessboard" aria-label="Tablero de ajedrez"></div><svg id="arrows" viewBox="0 0 800 800" aria-hidden="true"></svg></div>
+          <div id="files" class="files"></div>
         </div>
-    </div>
-    <script type="module" src="./chess-bridge.js"></script>
-    <script defer src="chessboard.js"></script>
-    <!-- Modal para resultado -->
-    <div id="modal-overlay" class="hidden" style="display:none;">
-        <div id="modal" role="dialog" aria-modal="true">
-            <div id="modal-text"></div>
-            <div style="display:flex; gap:12px; justify-content:center;">
-                <button id="modal-accept">Aceptar</button>
-                <button id="modal-next">Siguiente</button>
-            </div>
-        </div>
-    </div>
+        <aside class="card result-card">
+          <p class="eyebrow">ANÁLISIS DE LA JUGADA</p><h2 id="result-title">Tu turno</h2>
+          <p id="result-description">Selecciona la pieza y después su casilla de destino.</p>
+          <div id="result-lines" class="result-lines"></div>
+          <button id="retry-save" class="button secondary wide" type="button" hidden>Reintentar guardado</button>
+          <button id="next" class="button primary wide" type="button" hidden>Siguiente ejercicio <span>→</span></button>
+          <details><summary>Ver partida completa</summary><pre id="game-log"></pre></details>
+        </aside>
+      </div>
+    </section>
+  </main>
 </body>
 </html>
