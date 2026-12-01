@@ -1,0 +1,43 @@
+(function (root) {
+  function gradeMove(best, played, isBest) {
+    if (!best || !played || !["cp", "mate"].includes(best.type) || !["cp", "mate"].includes(played.type) ||
+        !Number.isFinite(best.value) || !Number.isFinite(played.value)) {
+      throw new Error("Falta una valoración válida para puntuar la jugada.");
+    }
+    if (isBest) return { outcome: "correct", grade: "best", delta: 5, label: "Mejor jugada" };
+    let grade = null;
+    if (best.type === "cp" && played.type === "cp") {
+      const loss = Math.max(0, best.value - played.value);
+      grade = loss <= 10 ? "excellent" : loss <= 25 ? "good" : loss <= 50 ? "acceptable" : null;
+    } else if (best.type === "mate" && played.type === "mate") {
+      if (Math.sign(best.value) === Math.sign(played.value)) {
+        const loss = Math.max(0, played.value - best.value);
+        grade = loss === 0 ? "excellent" : loss <= 2 ? "good" : "acceptable";
+      } else if (best.value < 0 && played.value > 0) grade = "excellent";
+    } else if ((best.type === "cp" && played.type === "mate" && played.value > 0) ||
+               (best.type === "mate" && best.value < 0 && played.type === "cp")) {
+      grade = "excellent";
+    }
+    const grades = {
+      excellent: { outcome: "correct", grade: "excellent", delta: 3, label: "Excelente" },
+      good: { outcome: "correct", grade: "good", delta: 2, label: "Buena jugada" },
+      acceptable: { outcome: "correct", grade: "acceptable", delta: 1, label: "Jugada aceptable" }
+    };
+    return grades[grade] || { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" };
+  }
+  function summarizeSession(session, events, endScore, date) {
+    const moves = events.filter(event => event.sessionId === session.id);
+    if (moves.length !== session.total) throw new Error("No se puede guardar una sesión incompleta.");
+    return {
+      id: session.id, date, startedAt: session.startedAt, seconds: session.seconds, side: session.side, total: moves.length,
+      correct: moves.filter(move => move.outcome === "correct").length,
+      errors: moves.filter(move => move.outcome === "incorrect").length,
+      timeouts: moves.filter(move => move.outcome === "timeout").length,
+      best: moves.filter(move => move.grade === "best").length,
+      points: moves.reduce((sum, move) => sum + move.delta, 0), endScore
+    };
+  }
+  const api = { gradeMove, summarizeSession };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.ChessTraining = api;
+})(globalThis);

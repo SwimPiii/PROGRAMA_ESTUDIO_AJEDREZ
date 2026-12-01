@@ -39,6 +39,16 @@ input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visi
 .profile-summary{color:var(--muted);font-size:.86rem;margin-top:16px}
 .history-list{display:grid;gap:6px;margin-top:12px}
 .history-list div{display:flex;justify-content:space-between;gap:10px}
+.session-chart{display:block;width:100%;height:auto;margin:12px 0;color:var(--muted)}
+.session-chart text{font:14px system-ui;fill:currentColor}
+.session-list{display:grid;gap:8px;max-height:320px;overflow:auto}
+.session-item{padding:10px;background:#17211e;border:1px solid var(--line);border-radius:8px}
+.session-item strong,.session-item span{display:block}
+.session-item span{font-size:.76rem;color:var(--muted)}
+.session-result{margin-top:20px;padding:16px;background:#273a2c;border:1px solid #546d54;border-radius:10px}
+.session-result h3{margin:0 0 8px;font-size:1rem}
+.session-result p{margin:4px 0;font-size:.85rem}
+.session-result .percentage{font-size:1.6rem;color:var(--accent);font-weight:800}
 .sync-note{margin:10px 0 0;color:var(--muted);font-size:.75rem;overflow-wrap:anywhere}
 .error{color:#ffb5a4;font-size:.9rem;min-height:1em;margin:10px 0 0}
 .training-heading{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:35px 0 20px}

@@ -8,7 +8,8 @@
   const board = $("chessboard");
   const arrows = $("arrows");
   const storagePrefix = "ajedrez.profile.";
-  const analysisTimeMs = 15000;
+  const candidateAnalysisMs = 15000;
+  const moveAnalysisMs = 10000;
   let games = [];
   let chess;
   let profile = null;
@@ -43,11 +44,21 @@
         data.events.some(e => !e || typeof e.id !== "string" || typeof e.date !== "string" || Number.isNaN(Date.parse(e.date)) || !Number.isInteger(e.delta))) {
       throw new Error("El historial guardado no tiene un formato válido; no se ha sobrescrito.");
     }
+    if (data.sessions === undefined) data.sessions = [];
+    if (!Array.isArray(data.sessions) || data.sessions.some(s => !s || typeof s.id !== "string" ||
+        typeof s.date !== "string" || Number.isNaN(Date.parse(s.date)) ||
+        !["total", "correct", "errors", "timeouts", "best", "points", "endScore"].every(field => Number.isInteger(s[field])) ||
+        s.total < 1 || s.correct < 0 || s.errors < 0 || s.timeouts < 0 || s.best < 0 ||
+        (s.side !== undefined && !["w", "b", "random"].includes(s.side)) ||
+        (s.seconds !== undefined && (!Number.isInteger(s.seconds) || s.seconds < 5 || s.seconds > 3600)) ||
+        s.correct + s.errors + s.timeouts !== s.total || s.best > s.correct)) {
+      throw new Error("El historial de entrenamientos no tiene un formato válido; no se ha sobrescrito.");
+    }
     return data;
   }
   function readLocal(key) {
     const raw = localStorage.getItem(storagePrefix + key);
-    return raw ? validProfile(JSON.parse(raw), key) : { version: 1, userKey: key, events: [] };
+    return raw ? validProfile(JSON.parse(raw), key) : { version: 1, userKey: key, events: [], sessions: [] };
   }
   function mergeEvents(a, b) {
     const events = new Map();
@@ -64,6 +75,7 @@
     if (!profile || profileKey !== userKey(userInput.value)) {
       $("profile-summary").textContent = "";
       $("history").hidden = true;
+      $("session-history").hidden = true;
       return;
     }
     $("score").textContent = score(profile);
@@ -81,6 +93,51 @@
       const points = document.createElement("strong"); points.textContent = `${summary.delta > 0 ? "+" : ""}${summary.delta} pts`;
       row.append(label, points); return row;
     }));
+    renderSessionHistory(profile.sessions);
+  }
+  function percent(session) { return Math.round(session.correct * 100 / session.total); }
+  function signed(value) { return `${value > 0 ? "+" : ""}${value}`; }
+  function countLabel(value, singular, plural) { return `${value} ${value === 1 ? singular : plural}`; }
+  function renderSessionHistory(sessions) {
+    $("session-history").hidden = !sessions.length;
+    const list = [...sessions].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
+    $("session-list").replaceChildren(...list.slice().reverse().map(item => {
+      const row = document.createElement("div"); row.className = "session-item";
+      const title = document.createElement("strong");
+      title.textContent = `${new Date(item.date).toLocaleString("es-ES")} · ${percent(item)} %`;
+      const detail = document.createElement("span");
+      const settings = item.seconds && item.side ? ` · ${item.seconds} s · ${{ w: "blancas", b: "negras", random: "ambos colores" }[item.side]}` : "";
+      detail.textContent = `${item.correct}/${item.total} aciertos · ${countLabel(item.errors, "error", "errores")} · ${item.timeouts} sin tiempo · ${signed(item.points)} pts · total ${item.endScore}${settings}`;
+      row.append(title, detail); return row;
+    }));
+    const svg = $("session-chart");
+    svg.replaceChildren();
+    const ns = "http://www.w3.org/2000/svg";
+    function element(tag, attributes, text) {
+      const node = document.createElementNS(ns, tag);
+      for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+      if (text !== undefined) node.textContent = text;
+      svg.appendChild(node);
+      return node;
+    }
+    for (const value of [0, 50, 100]) {
+      const y = 125 - value;
+      element("line", { x1: 35, y1: y, x2: 345, y2: y, stroke: "#53665a", "stroke-width": 1 });
+      element("text", { x: 2, y: y + 4 }, `${value}%`);
+    }
+    const points = list.slice(-20).map((item, index, entries) => ({
+      x: entries.length === 1 ? 190 : 35 + index * 310 / (entries.length - 1),
+      y: 125 - percent(item), item
+    }));
+    if (points.length > 1) element("polyline", { points: points.map(point => `${point.x},${point.y}`).join(" "), fill: "none", stroke: "#d5ea88", "stroke-width": 3 });
+    points.forEach(point => {
+      const circle = element("circle", { cx: point.x, cy: point.y, r: 4, fill: "#d5ea88" });
+      const title = document.createElementNS(ns, "title");
+      title.textContent = `${new Date(point.item.date).toLocaleString("es-ES")}: ${percent(point.item)} %`;
+      circle.appendChild(title);
+    });
+    element("text", { x: 35, y: 145 }, "Más antigua");
+    element("text", { x: 345, y: 145, "text-anchor": "end" }, "Más reciente");
   }
   async function synchronize() {
     if (!profile || !window.ajedrezDrive.isSignedIn()) return;
@@ -90,10 +147,14 @@
       do {
         syncAgain = false;
         const remote = await window.ajedrezDrive.load(key);
-        const remoteEvents = remote ? validProfile(remote, key).events : [];
+        const remoteProfile = remote ? validProfile(remote, key) : null;
         const local = readLocal(key);
-        local.events = mergeEvents(local.events, remoteEvents);
-        if (profileKey === key) local.events = mergeEvents(local.events, profile.events);
+        local.events = mergeEvents(local.events, remoteProfile ? remoteProfile.events : []);
+        local.sessions = mergeEvents(local.sessions, remoteProfile ? remoteProfile.sessions : []);
+        if (profileKey === key) {
+          local.events = mergeEvents(local.events, profile.events);
+          local.sessions = mergeEvents(local.sessions, profile.sessions);
+        }
         writeLocal(local);
         if (profileKey === key) { profile = local; updateProfileSummary(); }
         await window.ajedrezDrive.save(key, local);
@@ -302,8 +363,10 @@
       const [x1, y1] = point(item.from), [x2, y2] = point(item.to);
       const angle = Math.atan2(y2 - y1, x2 - x1);
       const endX = x2 - 20 * Math.cos(angle), endY = y2 - 20 * Math.sin(angle);
+      const baseDistance = 36 * Math.cos(.55);
+      const baseX = endX - baseDistance * Math.cos(angle), baseY = endY - baseDistance * Math.sin(angle);
       const line = document.createElementNS(ns, "line");
-      for (const [key, value] of Object.entries({ x1, y1, x2: endX, y2: endY, stroke: item.color, "stroke-width": 14, "stroke-linecap": "round", opacity: .9 })) line.setAttribute(key, value);
+      for (const [key, value] of Object.entries({ x1, y1, x2: baseX, y2: baseY, stroke: item.color, "stroke-width": 14, "stroke-linecap": "round", opacity: .9 })) line.setAttribute(key, value);
       const head = document.createElementNS(ns, "polygon");
       const left = [endX - 36 * Math.cos(angle - .55), endY - 36 * Math.sin(angle - .55)];
       const right = [endX - 36 * Math.cos(angle + .55), endY - 36 * Math.sin(angle + .55)];
@@ -322,7 +385,7 @@
     const tick = () => {
       remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       showTime(remaining);
-      if (!remaining) { stopTimer(); finishExercise("timeout", null, null); }
+      if (!remaining) { stopTimer(); finishExercise({ outcome: "timeout", grade: "timeout", delta: -15, label: "Tiempo agotado" }, null, null); }
     };
     tick();
     if (remaining) timer = setInterval(tick, 250);
@@ -331,11 +394,6 @@
   function formatEval(value) {
     if (!value) return "No disponible";
     return value.type === "mate" ? `Mate ${value.value > 0 ? "+" : ""}${value.value}` : `${value.value >= 0 ? "+" : ""}${(value.value / 100).toFixed(2)}`;
-  }
-  function isCorrect(best, played) {
-    if (!best || !played) return false;
-    if (best.type === "cp" && played.type === "cp") return best.value - played.value <= 50;
-    return best.type === "mate" && played.type === "mate" && Math.sign(best.value) === Math.sign(played.value);
   }
   function resultLine(label, value, color) {
     const row = document.createElement("div");
@@ -346,22 +404,27 @@
     row.append(dot, text, evaluation);
     return row;
   }
-  function finishExercise(outcome, played, evaluation) {
+  function finishExercise(result, played, evaluation) {
     if (phase !== "answering" && phase !== "evaluating") return;
     stopTimer();
     phase = "result";
     session.completed++;
-    const delta = outcome === "correct" ? 10 : outcome === "timeout" ? -20 : -10;
-    const event = { id: crypto.randomUUID(), date: new Date().toISOString(), delta, outcome, fen: currentPosition.fen, seen: currentPosition.seen };
+    const { outcome, delta, grade } = result;
+    const event = { id: crypto.randomUUID(), date: new Date().toISOString(), delta, outcome, grade, sessionId: session.id, fen: currentPosition.fen, seen: currentPosition.seen };
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
+    if (session.completed === session.total) {
+      const summary = ChessTraining.summarizeSession(session, profile.events, score(profile), event.date);
+      profile.sessions.push(summary);
+      showSessionResult(summary);
+    }
     try { writeLocal(profile); }
     catch (error) { localPending = true; syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error) + ". Reintenta el guardado antes de continuar."; }
     updateProfileSummary();
     if (!localPending && window.ajedrezDrive.isSignedIn()) synchronize().catch(() => {});
     else if (!localPending) syncStatus.textContent = "Progreso guardado solo en este navegador. Conecta Drive para sincronizar.";
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
-    $("result-description").textContent = `${delta > 0 ? "+" : ""}${delta} puntos. Las valoraciones son desde el lado que juega.`;
+    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. Las valoraciones son desde el lado que juega.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
     const colors = ["#73d891", "#f1d45b", "#f3a056"];
     resultArrows = solutions.map((move, i) => ({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), color: colors[i] }));
@@ -374,6 +437,16 @@
     $("retry-save").hidden = !localPending;
     setBusy(false);
     renderBoard();
+  }
+  function showSessionResult(summary) {
+    const box = $("session-result");
+    const title = document.createElement("h3"); title.textContent = "Entrenamiento completado";
+    const accuracy = document.createElement("p"); accuracy.className = "percentage"; accuracy.textContent = `${percent(summary)} % de aciertos`;
+    const count = document.createElement("p"); count.textContent = `${countLabel(summary.correct, "acierto", "aciertos")} de ${summary.total} · ${countLabel(summary.best, "mejor jugada", "mejores jugadas")}`;
+    const failures = document.createElement("p"); failures.textContent = `${countLabel(summary.errors, "error", "errores")} · ${summary.timeouts} sin tiempo`;
+    const points = document.createElement("p"); points.textContent = `${signed(summary.points)} puntos en la sesión · ${summary.endScore} puntos totales`;
+    box.replaceChildren(title, accuracy, count, failures, points);
+    box.hidden = false;
   }
   $("retry-save").addEventListener("click", () => {
     try {
@@ -476,6 +549,7 @@
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
     $("next").hidden = true; $("result-lines").replaceChildren();
+    $("session-result").hidden = true;
     $("result-title").textContent = "Preparando posición";
     $("result-description").textContent = "Stockfish está buscando las mejores opciones. El reloj comienza después.";
     boardStatus.textContent = "Analizando la posición…";
@@ -490,7 +564,7 @@
       $("black-bottom").checked = chess.turn() === "b";
       $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total}`;
       renderBoard();
-      solutions = await analyze(chess.fen(), 3, analysisTimeMs);
+      solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
       if (!solutions.length) throw new Error("No hay movimientos analizados.");
       phase = "answering";
       remaining = session.seconds;
@@ -508,7 +582,7 @@
   board.addEventListener("click", async event => {
     const square = event.target.closest(".square");
     if (!square || phase !== "answering") return;
-    if (Date.now() >= deadline) { finishExercise("timeout", null, null); return; }
+    if (Date.now() >= deadline) { finishExercise({ outcome: "timeout", grade: "timeout", delta: -15, label: "Tiempo agotado" }, null, null); return; }
     const coord = square.dataset.coord;
     const piece = chess.get(coord);
     if (!selected || (piece && piece.color === chess.turn())) {
@@ -534,10 +608,11 @@
       else if (isMate) evaluation = { type: "mate", value: 1 };
       else if (isDraw) evaluation = { type: "cp", value: 0 };
       else {
-        const answer = await analyze(moveFen, 1, analysisTimeMs);
+        const answer = await analyze(moveFen, 1, moveAnalysisMs);
         evaluation = { type: answer[0].score.type, value: -answer[0].score.value };
       }
-      finishExercise(isCorrect(solutions[0].score, evaluation) ? "correct" : "incorrect", move, evaluation);
+      const isBest = solutions[0].uci === move.from + move.to + (move.promotion || "");
+      finishExercise(ChessTraining.gradeMove(solutions[0].score, evaluation, isBest), move, evaluation);
     } catch (error) {
       phase = "answering";
       boardStatus.textContent = "No se pudo valorar la jugada: " + errorText(error) + ". Inténtalo de nuevo.";
@@ -559,7 +634,7 @@
       if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
       const range = getRange();
       if (window.ajedrezDrive.isSignedIn()) await synchronize();
-      session = { seconds, total, side, range, completed: 0 };
+      session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, completed: 0 };
       $("active-user").textContent = userInput.value.trim();
       $("home").hidden = true; $("training").hidden = false;
       showTime(seconds);

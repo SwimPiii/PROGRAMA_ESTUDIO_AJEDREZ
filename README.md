@@ -7,9 +7,18 @@ Entrenador web adaptable a móviles con posiciones extraídas de partidas PGN y 
 1. Introduce un usuario, el tiempo por ejercicio y el número de ejercicios. Elige jugar con blancas, negras o ambos colores al azar. Cada nombre identifica un historial; no es una contraseña.
 2. Selecciona una base de partidas PGN. Opcionalmente, limita las posiciones a un intervalo de jugadas, por ejemplo `20-40`. En navegadores compatibles se recuerda el archivo y se puede solicitar permiso para abrirlo de nuevo; en otros se recuerda solo el nombre y hay que seleccionarlo otra vez. El navegador no permite recuperar una ruta arbitraria sin permiso.
 3. Conecta Google Drive para recuperar tu historial y guardar los resultados. El resumen incluye un historial por día. Sin conexión, el progreso se conserva solo en el almacenamiento local de ese navegador.
-4. Empieza la sesión. El reloj comienza después del análisis. Para mover, toca origen y destino; las promociones son a dama. Al acabar, pulsa **Siguiente ejercicio**.
+4. Empieza la sesión. El reloj comienza después del análisis. Para mover, toca origen y destino; las promociones son a dama. Al acabar, pulsa **Siguiente ejercicio**. Tras el último ejercicio se muestra el resumen; la pantalla inicial permite consultar el historial de sesiones terminadas y una gráfica del porcentaje de aciertos de las últimas 20. Si sales antes de acabar, se conservan los resultados individuales, pero no se registra una sesión terminada.
 
-Stockfish analiza hasta tres alternativas durante 15 segundos. Si la jugada elegida no está entre ellas, se analiza también durante 15 segundos. El reloj del ejercicio se detiene mientras se valora la respuesta. Una jugada es correcta si está a 0,50 peones o menos de la mejor, o si ambas valoraciones indican mate del mismo signo. Se suman 10 puntos por acierto, se restan 10 por error y 20 por tiempo agotado. Las valoraciones se muestran desde el lado que juega. Las flechas verde, amarilla y naranja representan respectivamente la primera, segunda y tercera opción; si hay menos movimientos legales, se muestran los disponibles.
+Stockfish analiza hasta tres alternativas durante 15 segundos. Si la jugada elegida no está entre ellas, se analiza durante 10 segundos; el reloj se detiene mientras se valora la respuesta. Las valoraciones se muestran desde el lado que juega. Las flechas verde, amarilla y naranja representan respectivamente la primera, segunda y tercera opción; si hay menos movimientos legales, se muestran los disponibles.
+
+La puntuación inicial sigue siendo 1000 y se mantiene la puntuación ya ganada con el sistema anterior. La nueva puntuación se aplica a los ejercicios posteriores:
+
+- Mejor jugada del motor: **+5**.
+- Otra jugada a una distancia de hasta 0,10 peones de la mejor: **+3**; hasta 0,25: **+2**; hasta 0,50: **+1**. Son aciertos.
+- Jugada peor que 0,50 peones o que pierde un mate ganador: **−10**. Tiempo agotado: **−15**.
+- Si ambas valoraciones son mates del mismo signo, una alternativa suma +3 si mantiene o mejora la distancia, +2 si la empeora hasta dos jugadas y +1 si la empeora más. Pasar de un mate en contra a una evaluación normal, o encontrar un mate a favor cuando la mejor línea no lo mostraba, suma +3.
+
+Cada sesión terminada guarda el número y porcentaje de aciertos, errores, tiempos agotados, mejores jugadas y variación de puntos. Las sesiones antiguas no pueden reconstruirse a partir del historial anterior.
 
 Las posiciones falladas o no respondidas se guardan en el historial del usuario y se sincronizan con Drive. Tras al menos tres ejercicios intermedios, pueden reaparecer ocasionalmente (20 % de probabilidad por ejercicio cuando hay alguna apta), respetando el color y el intervalo elegidos. Hay al menos tres ejercicios entre repasos programados; el sorteo normal también puede repetir posiciones, especialmente con bases pequeñas. Al acertar una posición deja de estar pendiente; si se vuelve a fallar, sigue pendiente. Las posiciones repetidas muestran un aviso. El historial anterior a esta función no incluye posiciones y no puede recuperarlas.
 

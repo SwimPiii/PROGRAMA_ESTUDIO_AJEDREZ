@@ -11,6 +11,7 @@
   <script src="config.js" defer></script>
   <script src="drive.js" defer></script>
   <script src="review.js" defer></script>
+  <script src="training.js" defer></script>
   <script type="module" src="chess-bridge.js"></script>
   <script src="app.js" defer></script>
 </head>
@@ -38,6 +39,7 @@
         <p class="hint">La base guardada es compartida por todos los usuarios de esta carpeta y se carga al conectar Drive. Elegir otro PGN la sustituye solo para esta sesión.</p>
         <div id="profile-summary" class="profile-summary" aria-live="polite"></div>
         <details id="history" hidden><summary>Ver historial por día</summary><div id="history-list" class="history-list"></div></details>
+        <details id="session-history" hidden><summary>Ver evolución de entrenamientos</summary><p class="hint">Porcentaje de aciertos en las últimas 20 sesiones terminadas.</p><svg id="session-chart" class="session-chart" viewBox="0 0 360 150" role="img" aria-label="Evolución del porcentaje de aciertos"></svg><div id="session-list" class="session-list"></div></details>
         <button id="start" class="button primary wide" type="button">Comenzar entrenamiento <span>→</span></button>
         <p id="home-error" class="error" role="alert"></p>
       </div>
@@ -58,6 +60,7 @@
           <p class="eyebrow">ANÁLISIS DE LA JUGADA</p><h2 id="result-title">Tu turno</h2>
           <p id="result-description">Selecciona la pieza y después su casilla de destino.</p>
           <div id="result-lines" class="result-lines"></div>
+          <div id="session-result" class="session-result" hidden aria-live="polite"></div>
           <button id="retry-save" class="button secondary wide" type="button" hidden>Reintentar guardado</button>
           <button id="next" class="button primary wide" type="button" hidden>Siguiente ejercicio <span>→</span></button>
           <details><summary>Ver partida completa</summary><pre id="game-log"></pre></details>
