@@ -13,10 +13,10 @@ Stockfish analiza hasta tres alternativas durante 15 segundos. Si la jugada eleg
 
 La puntuación inicial sigue siendo 1000 y se mantiene la puntuación ya ganada con el sistema anterior. La nueva puntuación se aplica a los ejercicios posteriores:
 
-- Mejor jugada del motor: **+5**.
-- Otra jugada a una distancia de hasta 0,10 peones de la mejor: **+3**; hasta 0,25: **+2**; hasta 0,50: **+1**. Son aciertos.
-- Jugada peor que 0,50 peones o que pierde un mate ganador: **−10**. Tiempo agotado: **−15**.
-- Si ambas valoraciones son mates del mismo signo, una alternativa suma +3 si mantiene o mejora la distancia, +2 si la empeora hasta dos jugadas y +1 si la empeora más. Pasar de un mate en contra a una evaluación normal, o encontrar un mate a favor cuando la mejor línea no lo mostraba, suma +3.
+- Mejor jugada del motor: **+12**.
+- Otra jugada a una distancia de hasta 0,10 peones de la mejor: **+5**; hasta 0,25: **+3**; hasta 0,50: **+1**. Son aciertos.
+- Jugada peor que 0,50 peones o que pierde un mate ganador: **−10**. Tiempo agotado: **−10**.
+- Si ambas valoraciones son mates del mismo signo, una alternativa suma +5 si mantiene o mejora la distancia, +3 si la empeora hasta dos jugadas y +1 si la empeora más. Pasar de un mate en contra a una evaluación normal, o encontrar un mate a favor cuando la mejor línea no lo mostraba, suma +5.
 
 Cada sesión terminada guarda el número y porcentaje de aciertos, errores, tiempos agotados, mejores jugadas y variación de puntos. Las sesiones antiguas no pueden reconstruirse a partir del historial anterior.
 

@@ -4,7 +4,7 @@
         !Number.isFinite(best.value) || !Number.isFinite(played.value)) {
       throw new Error("Falta una valoración válida para puntuar la jugada.");
     }
-    if (isBest) return { outcome: "correct", grade: "best", delta: 5, label: "Mejor jugada" };
+    if (isBest) return { outcome: "correct", grade: "best", delta: 12, label: "Mejor jugada" };
     let grade = null;
     if (best.type === "cp" && played.type === "cp") {
       const loss = Math.max(0, best.value - played.value);
@@ -19,11 +19,14 @@
       grade = "excellent";
     }
     const grades = {
-      excellent: { outcome: "correct", grade: "excellent", delta: 3, label: "Excelente" },
-      good: { outcome: "correct", grade: "good", delta: 2, label: "Buena jugada" },
+      excellent: { outcome: "correct", grade: "excellent", delta: 5, label: "Excelente" },
+      good: { outcome: "correct", grade: "good", delta: 3, label: "Buena jugada" },
       acceptable: { outcome: "correct", grade: "acceptable", delta: 1, label: "Jugada aceptable" }
     };
     return grades[grade] || { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" };
+  }
+  function timeout() {
+    return { outcome: "timeout", grade: "timeout", delta: -10, label: "Tiempo agotado" };
   }
   function summarizeSession(session, events, endScore, date) {
     const moves = events.filter(event => event.sessionId === session.id);
@@ -37,7 +40,7 @@
       points: moves.reduce((sum, move) => sum + move.delta, 0), endScore
     };
   }
-  const api = { gradeMove, summarizeSession };
+  const api = { gradeMove, timeout, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

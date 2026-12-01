@@ -385,7 +385,7 @@
     const tick = () => {
       remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       showTime(remaining);
-      if (!remaining) { stopTimer(); finishExercise({ outcome: "timeout", grade: "timeout", delta: -15, label: "Tiempo agotado" }, null, null); }
+      if (!remaining) { stopTimer(); finishExercise(ChessTraining.timeout(), null, null); }
     };
     tick();
     if (remaining) timer = setInterval(tick, 250);
@@ -582,7 +582,7 @@
   board.addEventListener("click", async event => {
     const square = event.target.closest(".square");
     if (!square || phase !== "answering") return;
-    if (Date.now() >= deadline) { finishExercise({ outcome: "timeout", grade: "timeout", delta: -15, label: "Tiempo agotado" }, null, null); return; }
+    if (Date.now() >= deadline) { finishExercise(ChessTraining.timeout(), null, null); return; }
     const coord = square.dataset.coord;
     const piece = chess.get(coord);
     if (!selected || (piece && piece.color === chess.turn())) {
