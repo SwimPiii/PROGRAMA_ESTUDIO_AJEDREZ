@@ -37,6 +37,7 @@ input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visi
 .primary:hover{background:#e5f6a8}
 .wide{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:20px}
 .profile-summary{color:var(--muted);font-size:.86rem;margin-top:16px}
+.reset-button{margin-top:10px;font-size:.78rem}
 .history-list{display:grid;gap:6px;margin-top:12px}
 .history-list div{display:flex;justify-content:space-between;gap:10px}
 .session-chart{display:block;width:100%;height:auto;margin:12px 0;color:var(--muted)}

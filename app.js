@@ -29,6 +29,7 @@
   let handleDB;
   let rememberedHandle = null;
   let localPending = false;
+  let resetting = false;
   let selectedFile = null;
   let fileSelectionVersion = 0;
   let explicitlySelected = false;
@@ -54,11 +55,15 @@
         s.correct + s.errors + s.timeouts !== s.total || s.best > s.correct)) {
       throw new Error("El historial de entrenamientos no tiene un formato válido; no se ha sobrescrito.");
     }
+    if (data.resetAt === undefined) data.resetAt = null;
+    if (data.resetAt !== null && (typeof data.resetAt !== "string" || Number.isNaN(Date.parse(data.resetAt)))) {
+      throw new Error("La fecha de reinicio no tiene un formato válido; no se ha sobrescrito el historial.");
+    }
     return data;
   }
   function readLocal(key) {
     const raw = localStorage.getItem(storagePrefix + key);
-    return raw ? validProfile(JSON.parse(raw), key) : { version: 1, userKey: key, events: [], sessions: [] };
+    return raw ? ChessTraining.pruneHistory(validProfile(JSON.parse(raw), key)) : { version: 1, userKey: key, events: [], sessions: [], resetAt: null };
   }
   function mergeEvents(a, b) {
     const events = new Map();
@@ -72,6 +77,7 @@
   function score(data) { return 1000 + data.events.reduce((sum, event) => sum + event.delta, 0); }
   function writeLocal(data) { localStorage.setItem(storagePrefix + data.userKey, JSON.stringify(data)); }
   function updateProfileSummary() {
+    $("reset-profile").disabled = resetting || !userInput.value.trim();
     if (!profile || profileKey !== userKey(userInput.value)) {
       $("profile-summary").textContent = "";
       $("history").hidden = true;
@@ -148,13 +154,17 @@
         syncAgain = false;
         const remote = await window.ajedrezDrive.load(key);
         const remoteProfile = remote ? validProfile(remote, key) : null;
-        const local = readLocal(key);
+        let local = readLocal(key);
         local.events = mergeEvents(local.events, remoteProfile ? remoteProfile.events : []);
         local.sessions = mergeEvents(local.sessions, remoteProfile ? remoteProfile.sessions : []);
+        const resets = [local.resetAt, remoteProfile && remoteProfile.resetAt];
         if (profileKey === key) {
           local.events = mergeEvents(local.events, profile.events);
           local.sessions = mergeEvents(local.sessions, profile.sessions);
+          resets.push(profile.resetAt);
         }
+        local.resetAt = resets.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
+        local = ChessTraining.pruneHistory(local);
         writeLocal(local);
         if (profileKey === key) { profile = local; updateProfileSummary(); }
         await window.ajedrezDrive.save(key, local);
@@ -179,6 +189,44 @@
     catch (error) { profile = null; updateProfileSummary(); homeError.textContent = errorText(error); }
   });
   userInput.addEventListener("input", updateProfileSummary);
+  $("reset-profile").addEventListener("click", async () => {
+    if (!window.ajedrezDrive.isSignedIn()) {
+      homeError.textContent = "Conecta Google Drive antes de reiniciar las estadísticas.";
+      return;
+    }
+    const name = userInput.value.trim();
+    if (!name || !window.confirm(`¿Reiniciar las estadísticas de «${name}»?\n\nSe borrarán su puntuación, historial y posiciones pendientes de repaso. Volverá a 1000 puntos. Esta acción no se puede deshacer.`)) return;
+    resetting = true;
+    $("reset-profile").disabled = true;
+    $("connect-drive").disabled = true;
+    $("start").disabled = true;
+    userInput.disabled = true;
+    let resetSaved = false;
+    try {
+      homeError.textContent = "";
+      if (syncing) await syncing;
+      selectProfile();
+      await synchronize();
+      const updated = ChessTraining.resetProfile(profile, Date.now());
+      writeLocal(updated);
+      profile = updated;
+      resetSaved = true;
+      updateProfileSummary();
+      syncStatus.textContent = "Estadísticas reiniciadas aquí; sincronizando con Drive…";
+      await synchronize();
+      syncStatus.textContent = "Estadísticas reiniciadas y guardadas en Drive.";
+    } catch (error) {
+      homeError.textContent = resetSaved
+        ? "Estadísticas reiniciadas en este dispositivo, pero pendientes de sincronizar con Drive: " + errorText(error)
+        : "No se han reiniciado las estadísticas: " + errorText(error);
+    } finally {
+      resetting = false;
+      userInput.disabled = false;
+      $("reset-profile").disabled = !name;
+      $("connect-drive").disabled = false;
+      $("start").disabled = false;
+    }
+  });
   $("connect-drive").addEventListener("click", async () => {
     try {
       selectProfile();
@@ -410,7 +458,7 @@
     phase = "result";
     session.completed++;
     const { outcome, delta, grade } = result;
-    const event = { id: crypto.randomUUID(), date: new Date().toISOString(), delta, outcome, grade, sessionId: session.id, fen: currentPosition.fen, seen: currentPosition.seen };
+    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, fen: currentPosition.fen, seen: currentPosition.seen };
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
     if (session.completed === session.total) {

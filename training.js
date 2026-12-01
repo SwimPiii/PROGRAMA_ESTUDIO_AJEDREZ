@@ -28,6 +28,26 @@
   function timeout() {
     return { outcome: "timeout", grade: "timeout", delta: -10, label: "Tiempo agotado" };
   }
+  function pruneHistory(profile) {
+    if (!profile.resetAt) return profile;
+    const cutoff = Date.parse(profile.resetAt);
+    return {
+      ...profile,
+      events: profile.events.filter(event => Date.parse(event.date) > cutoff),
+      sessions: profile.sessions.filter(session => Date.parse(session.date) > cutoff)
+    };
+  }
+  function resetProfile(profile, now) {
+    let latest = profile.resetAt ? Date.parse(profile.resetAt) : 0;
+    for (const item of [...profile.events, ...profile.sessions]) latest = Math.max(latest, Date.parse(item.date));
+    const resetAt = new Date(Math.max(now, latest + 1)).toISOString();
+    return { ...profile, events: [], sessions: [], resetAt };
+  }
+  function eventDate(profile, now) {
+    let latest = profile.resetAt ? Date.parse(profile.resetAt) : 0;
+    for (const item of [...profile.events, ...profile.sessions]) latest = Math.max(latest, Date.parse(item.date));
+    return new Date(Math.max(now, latest + 1)).toISOString();
+  }
   function summarizeSession(session, events, endScore, date) {
     const moves = events.filter(event => event.sessionId === session.id);
     if (moves.length !== session.total) throw new Error("No se puede guardar una sesión incompleta.");
@@ -40,7 +60,7 @@
       points: moves.reduce((sum, move) => sum + move.delta, 0), endScore
     };
   }
-  const api = { gradeMove, timeout, summarizeSession };
+  const api = { gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { gradeMove, timeout, summarizeSession } = require("../training.js");
+const { gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
 const cp = value => ({ type: "cp", value });
 const mate = value => ({ type: "mate", value });
 
@@ -30,6 +30,31 @@ test("grades mate improvements and slower or faster mates from the player's pers
 
 test("scores a timeout the same as an error", () => {
   assert.deepEqual(timeout(), { outcome: "timeout", grade: "timeout", delta: -10, label: "Tiempo agotado" });
+});
+
+test("resets all history and makes the cutoff later than known future-dated records", () => {
+  const future = "2030-01-01T00:00:00.000Z";
+  const original = { userKey: "a", events: [{ date: future, delta: -10, outcome: "incorrect" }], sessions: [{ date: future }], resetAt: null };
+  const result = resetProfile(original, Date.parse("2026-01-01T00:00:00.000Z"));
+  assert.deepEqual(result.events, []);
+  assert.deepEqual(result.sessions, []);
+  assert.ok(Date.parse(result.resetAt) > Date.parse(future));
+  assert.equal(original.events.length, 1);
+  const first = eventDate(result, Date.parse("2026-01-01T00:00:00.000Z"));
+  assert.ok(Date.parse(first) > Date.parse(result.resetAt));
+  const second = eventDate({ ...result, events: [{ date: first }] }, Date.parse("2026-01-01T00:00:00.000Z"));
+  assert.ok(Date.parse(second) > Date.parse(first));
+});
+
+test("discarding old records keeps post-reset exercises and sessions from a stale device merge", () => {
+  const resetAt = "2026-01-02T00:00:00.000Z";
+  const previous = { id: "old", date: "2026-01-01T00:00:00.000Z" };
+  const equal = { id: "equal", date: resetAt };
+  const newer = { id: "new", date: "2026-01-03T00:00:00.000Z" };
+  const profile = { resetAt, events: [previous, equal, newer], sessions: [previous, newer] };
+  assert.deepEqual(pruneHistory(profile), { resetAt, events: [newer], sessions: [newer] });
+  assert.equal(profile.events.length, 3);
+  assert.equal(pruneHistory({ ...profile, resetAt: null }).events.length, 3);
 });
 
 test("summarizes only the completed session's own exercises", () => {

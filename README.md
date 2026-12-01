@@ -20,6 +20,8 @@ La puntuación inicial sigue siendo 1000 y se mantiene la puntuación ya ganada 
 
 Cada sesión terminada guarda el número y porcentaje de aciertos, errores, tiempos agotados, mejores jugadas y variación de puntos. Las sesiones antiguas no pueden reconstruirse a partir del historial anterior.
 
+Para reiniciar un usuario, escribe su nombre, conecta Drive y pulsa **Reiniciar estadísticas**. Tras confirmar, vuelve a 1000 puntos y se eliminan su historial, sesiones y posiciones pendientes; el PGN y los demás usuarios no se modifican. El reinicio se guarda primero en el navegador y luego se sincroniza con Drive. Si falla la sincronización, se indica y queda pendiente: vuelve a conectar antes de usar ese usuario en otro dispositivo. Sincroniza los demás dispositivos antes de usarlos; no edites el perfil en varios a la vez. La aplicación conserva una fecha de reinicio para evitar que un historial anterior vuelva a aparecer al sincronizar; las versiones anteriores del archivo que Google Drive conserve pueden seguir existiendo.
+
 Las posiciones falladas o no respondidas se guardan en el historial del usuario y se sincronizan con Drive. Tras al menos tres ejercicios intermedios, pueden reaparecer ocasionalmente (20 % de probabilidad por ejercicio cuando hay alguna apta), respetando el color y el intervalo elegidos. Hay al menos tres ejercicios entre repasos programados; el sorteo normal también puede repetir posiciones, especialmente con bases pequeñas. Al acertar una posición deja de estar pendiente; si se vuelve a fallar, sigue pendiente. Las posiciones repetidas muestran un aviso. El historial anterior a esta función no incluye posiciones y no puede recuperarlas.
 
 ## Google Drive
