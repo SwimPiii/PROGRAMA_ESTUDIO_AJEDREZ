@@ -36,6 +36,8 @@ En Google Cloud deben estar habilitados la API de Drive, la pantalla de consenti
 
 Desde esta carpeta ejecuta `python -m http.server 5512` y abre `http://localhost:5512/`. OAuth requiere HTTP o HTTPS, no `file://`.
 
+Para añadir la aplicación al móvil, abre la web publicada y elige **Añadir a pantalla de inicio** en Chrome para Android o en el menú **Compartir** de Safari para iPhone. El acceso directo muestra un caballo de ajedrez. Si ya tenías uno, puede ser necesario eliminarlo y volver a añadirlo para actualizar el icono. La aplicación necesita conexión para Drive y no está preparada para funcionar sin conexión.
+
 El workflow de GitHub Actions publica la rama `main` en GitHub Pages. En el repositorio `SwimPiii/PROGRAMA_ESTUDIO_AJEDREZ`, configura **Settings → Pages → Build and deployment → Source: GitHub Actions**. La dirección prevista es `https://swimpiii.github.io/PROGRAMA_ESTUDIO_AJEDREZ/` una vez publicado.
 
 La base de datos PGN no se sube a GitHub. `basededatos.pgn` está excluido del repositorio por su tamaño.

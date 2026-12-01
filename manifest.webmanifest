@@ -1,0 +1,15 @@
+{
+  "id": "./",
+  "name": "Estudio de ajedrez",
+  "short_name": "Ajedrez",
+  "lang": "es",
+  "start_url": "./",
+  "scope": "./",
+  "display": "browser",
+  "background_color": "#182622",
+  "theme_color": "#141b1a",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
