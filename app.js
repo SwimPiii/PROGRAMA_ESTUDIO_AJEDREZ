@@ -16,6 +16,8 @@
   let profileKey = "";
   let session = null;
   let currentPosition = null;
+  let pendingContinuation = null;
+  let lastReply = null;
   let selected = null;
   let solutions = [];
   let resultArrows = [];
@@ -52,7 +54,9 @@
         s.total < 1 || s.correct < 0 || s.errors < 0 || s.timeouts < 0 || s.best < 0 ||
         (s.side !== undefined && !["w", "b", "random"].includes(s.side)) ||
         (s.seconds !== undefined && (!Number.isInteger(s.seconds) || s.seconds < 5 || s.seconds > 3600)) ||
-        s.correct + s.errors + s.timeouts !== s.total || s.best > s.correct)) {
+        (s.movesPerExercise !== undefined && (!Number.isInteger(s.movesPerExercise) || s.movesPerExercise < 1 || s.movesPerExercise > 50)) ||
+        (s.decisions !== undefined && (!Number.isInteger(s.decisions) || s.decisions < s.total)) ||
+        s.correct + s.errors + s.timeouts !== s.total || s.best > (s.decisions === undefined ? s.correct : s.decisions))) {
       throw new Error("El historial de entrenamientos no tiene un formato válido; no se ha sobrescrito.");
     }
     if (data.resetAt === undefined) data.resetAt = null;
@@ -85,7 +89,7 @@
       return;
     }
     $("score").textContent = score(profile);
-    $("profile-summary").textContent = `${score(profile)} puntos · ${profile.events.length} ejercicios guardados`;
+    $("profile-summary").textContent = `${score(profile)} puntos · ${countLabel(profile.events.length, "decisión guardada", "decisiones guardadas")}`;
     const days = new Map();
     for (const event of profile.events) {
       const day = new Date(event.date).toLocaleDateString("es-ES");
@@ -95,7 +99,7 @@
     $("history").hidden = !days.size;
     $("history-list").replaceChildren(...Array.from(days.entries()).reverse().map(([day, summary]) => {
       const row = document.createElement("div");
-      const label = document.createElement("span"); label.textContent = `${day} · ${summary.count} ejercicios`;
+      const label = document.createElement("span"); label.textContent = `${day} · ${countLabel(summary.count, "decisión", "decisiones")}`;
       const points = document.createElement("strong"); points.textContent = `${summary.delta > 0 ? "+" : ""}${summary.delta} pts`;
       row.append(label, points); return row;
     }));
@@ -112,7 +116,7 @@
       const title = document.createElement("strong");
       title.textContent = `${new Date(item.date).toLocaleString("es-ES")} · ${percent(item)} %`;
       const detail = document.createElement("span");
-      const settings = item.seconds && item.side ? ` · ${item.seconds} s · ${{ w: "blancas", b: "negras", random: "ambos colores" }[item.side]}` : "";
+      const settings = item.seconds && item.side ? ` · ${item.seconds} s · ${{ w: "blancas", b: "negras", random: "ambos colores" }[item.side]}${item.movesPerExercise ? ` · ${item.movesPerExercise} decisiones por ejercicio` : ""}` : "";
       detail.textContent = `${item.correct}/${item.total} aciertos · ${countLabel(item.errors, "error", "errores")} · ${item.timeouts} sin tiempo · ${signed(item.points)} pts · total ${item.endScore}${settings}`;
       row.append(title, detail); return row;
     }));
@@ -380,7 +384,7 @@
         const piece = position[r][c];
         const square = document.createElement("button");
         square.type = "button";
-        square.className = `square ${(r + c) % 2 ? "dark" : "light"}${selected === coord ? " selected" : ""}`;
+        square.className = `square ${(r + c) % 2 ? "dark" : "light"}${lastReply && (lastReply.from === coord || lastReply.to === coord) ? " last-move" : ""}${selected === coord ? " selected" : ""}`;
         square.dataset.coord = coord;
         square.setAttribute("aria-label", coord + (piece ? ` ${piece.color === "w" ? "blanca" : "negra"} ${piece.type}` : " vacía"));
         if (piece) {
@@ -452,16 +456,17 @@
     row.append(dot, text, evaluation);
     return row;
   }
-  function finishExercise(result, played, evaluation) {
+  function finishExercise(result, played, evaluation, continuation = null, terminalReason = "") {
     if (phase !== "answering" && phase !== "evaluating") return;
     stopTimer();
     phase = "result";
-    session.completed++;
+    const finished = !continuation;
+    if (finished) session.completed++;
     const { outcome, delta, grade } = result;
-    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, fen: currentPosition.fen, seen: currentPosition.seen };
+    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: finished, fen: currentPosition.fen, seen: currentPosition.seen };
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
-    if (session.completed === session.total) {
+    if (finished && session.completed === session.total) {
       const summary = ChessTraining.summarizeSession(session, profile.events, score(profile), event.date);
       profile.sessions.push(summary);
       showSessionResult(summary);
@@ -472,7 +477,7 @@
     if (!localPending && window.ajedrezDrive.isSignedIn()) synchronize().catch(() => {});
     else if (!localPending) syncStatus.textContent = "Progreso guardado solo en este navegador. Conecta Drive para sincronizar.";
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
-    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. Las valoraciones son desde el lado que juega.`;
+    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el lado que juega.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
     const colors = ["#73d891", "#f1d45b", "#f3a056"];
     resultArrows = solutions.map((move, i) => ({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), color: colors[i] }));
@@ -480,11 +485,13 @@
     rows.push(resultLine(played ? `Tu jugada · ${played.san}` : "Tu jugada · sin respuesta", formatEval(evaluation), "#d8dfe0"));
     $("result-lines").replaceChildren(...rows);
     $("next").textContent = session.completed >= session.total ? "Finalizar entrenamiento →" : "Siguiente ejercicio →";
-    $("next").hidden = false;
+    $("next").hidden = !finished;
     $("next").disabled = localPending;
     $("retry-save").hidden = !localPending;
     setBusy(false);
     renderBoard();
+    pendingContinuation = continuation ? { ...continuation, feedback: `${result.label} (${played.san}) · ${signed(delta)} puntos.` } : null;
+    if (continuation && !localPending) continueSequence();
   }
   function showSessionResult(summary) {
     const box = $("session-result");
@@ -505,6 +512,7 @@
       setBusy(false);
       if (window.ajedrezDrive.isSignedIn()) synchronize().catch(() => {});
       else syncStatus.textContent = "Progreso guardado solo en este navegador. Conecta Drive para sincronizar.";
+      if (pendingContinuation) continueSequence();
     } catch (error) { syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error); }
   });
 
@@ -596,21 +604,22 @@
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
+    pendingContinuation = null;
     $("next").hidden = true; $("result-lines").replaceChildren();
     $("session-result").hidden = true;
     $("result-title").textContent = "Preparando posición";
     $("result-description").textContent = "Stockfish está buscando las mejores opciones. El reloj comienza después.";
     boardStatus.textContent = "Analizando la posición…";
-    selected = null; resultArrows = [];
+    selected = null; resultArrows = []; lastReply = null;
     $("seen-before").hidden = true;
     try {
       const position = pickPosition();
       chess = position.candidate;
-      currentPosition = { fen: chess.fen(), raw: position.raw, seen: ChessReview.seenBefore(profile.events, chess.fen()) };
+      currentPosition = { fen: chess.fen(), raw: position.raw, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
       $("seen-before").hidden = !currentPosition.seen;
       $("game-log").textContent = position.raw;
       $("black-bottom").checked = chess.turn() === "b";
-      $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total}`;
+      updateExerciseLabel();
       renderBoard();
       solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
       if (!solutions.length) throw new Error("No hay movimientos analizados.");
@@ -625,6 +634,45 @@
       $("result-title").textContent = "No se pudo preparar";
       $("result-description").textContent = errorText(error);
       boardStatus.textContent = "Vuelve a inicio para comprobar la base de datos o reintentar.";
+    } finally { setBusy(false); }
+  }
+  function updateExerciseLabel() {
+    $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total} · Decisión ${currentPosition.decision} de ${session.movesPerExercise}`;
+  }
+  async function continueSequence() {
+    phase = "preparing"; setBusy(true);
+    $("next").hidden = true;
+    if (pendingContinuation) {
+      const { move, reply, feedback } = pendingContinuation;
+      chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+      chess.move({ from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), promotion: reply.uci[4] });
+      pendingContinuation = null;
+      lastReply = { from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), san: reply.san, feedback };
+      currentPosition.decision++;
+      currentPosition.fen = chess.fen();
+      currentPosition.seen = ChessReview.seenBefore(profile.events, currentPosition.fen);
+      $("seen-before").hidden = !currentPosition.seen;
+      updateExerciseLabel();
+      resultArrows = [];
+      renderBoard();
+      boardStatus.textContent = `Stockfish respondió ${reply.san}. Analizando tu siguiente decisión…`;
+    } else boardStatus.textContent = "Analizando tu siguiente decisión…";
+    try {
+      solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
+      phase = "answering";
+      remaining = session.seconds;
+      $("result-title").textContent = "Tu turno";
+      $("result-description").textContent = lastReply ? `${lastReply.feedback} Stockfish respondió ${lastReply.san}. Elige tu siguiente jugada.` : "Selecciona la pieza y después su casilla de destino.";
+      $("result-lines").replaceChildren();
+      boardStatus.textContent = `${lastReply ? `Stockfish respondió ${lastReply.san}. ` : ""}Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
+      startTimer();
+    } catch (error) {
+      phase = "turn-error";
+      $("result-title").textContent = "No se pudo analizar";
+      $("result-description").textContent = errorText(error);
+      boardStatus.textContent = "Reintenta el análisis para continuar la secuencia.";
+      $("next").textContent = "Reintentar análisis";
+      $("next").hidden = false;
     } finally { setBusy(false); }
   }
   board.addEventListener("click", async event => {
@@ -660,12 +708,32 @@
         evaluation = { type: answer[0].score.type, value: -answer[0].score.value };
       }
       const isBest = solutions[0].uci === move.from + move.to + (move.promotion || "");
-      finishExercise(ChessTraining.gradeMove(solutions[0].score, evaluation, isBest), move, evaluation);
+      const result = ChessTraining.gradeMove(solutions[0].score, evaluation, isBest);
+      let continuation = null;
+      let terminalReason = "";
+      if (result.outcome === "correct" && currentPosition.decision < session.movesPerExercise) {
+        if (isMate || isDraw) {
+          terminalReason = isMate ? "La partida terminó en jaque mate." : "La partida terminó en tablas.";
+        } else {
+          boardStatus.textContent = "¡Correcto! Stockfish está preparando la respuesta del rival…";
+          chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+          try {
+            const reply = (await analyze(chess.fen(), 1, candidateAnalysisMs))[0];
+            chess.move({ from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), promotion: reply.uci[4] });
+            const opponentMate = chess.in_checkmate();
+            const opponentDraw = chess.in_draw();
+            chess.undo();
+            if (opponentMate || opponentDraw) terminalReason = opponentMate ? "La respuesta del rival terminó la partida en jaque mate." : "La respuesta del rival terminó la partida en tablas.";
+            else continuation = { move, reply };
+          } finally { chess.undo(); }
+        }
+      }
+      finishExercise(result, move, evaluation, continuation, terminalReason);
     } catch (error) {
       phase = "answering";
       boardStatus.textContent = "No se pudo valorar la jugada: " + errorText(error) + ". Inténtalo de nuevo.";
       startTimer();
-    } finally { setBusy(false); }
+    } finally { if (phase !== "preparing") setBusy(false); }
   });
   $("start").addEventListener("click", async () => {
     $("start").disabled = true;
@@ -675,14 +743,15 @@
       selectProfile();
       if (!games.length) throw new Error("Selecciona primero una base de partidas PGN.");
       if (typeof window.Chess !== "function") throw new Error("La biblioteca de ajedrez aún no está disponible.");
-      const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value);
+      const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value), movesPerExercise = Number($("moves-per-exercise").value);
       const side = $("side").value;
       if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw new Error("El tiempo debe estar entre 5 y 3600 segundos.");
       if (!Number.isInteger(total) || total < 1 || total > 500) throw new Error("El número de ejercicios debe estar entre 1 y 500.");
+      if (!Number.isInteger(movesPerExercise) || movesPerExercise < 1 || movesPerExercise > 50) throw new Error("Las decisiones por ejercicio deben estar entre 1 y 50.");
       if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
       const range = getRange();
       if (window.ajedrezDrive.isSignedIn()) await synchronize();
-      session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, completed: 0 };
+      session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, movesPerExercise, completed: 0 };
       $("active-user").textContent = userInput.value.trim();
       $("home").hidden = true; $("training").hidden = false;
       showTime(seconds);
@@ -691,7 +760,8 @@
     finally { $("start").disabled = false; }
   });
   $("next").addEventListener("click", () => {
-    if (session.completed >= session.total) {
+    if (phase === "turn-error") continueSequence();
+    else if (session.completed >= session.total) {
       phase = "home"; $("training").hidden = true; $("home").hidden = false;
     } else nextExercise();
   });

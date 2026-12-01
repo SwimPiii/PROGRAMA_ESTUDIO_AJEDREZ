@@ -20,14 +20,18 @@
   function chooseReview(events, side, start, end, random = Math.random) {
     const latest = new Map();
     let lastRepeated = -1;
-    events.forEach((event, index) => {
-      if (event.seen) lastRepeated = index;
+    let exerciseIndex = -1;
+    let previousExercise = null;
+    events.forEach(event => {
+      if (!event.exerciseId || event.exerciseId !== previousExercise) exerciseIndex++;
+      previousExercise = event.exerciseId || null;
+      if (event.seen) lastRepeated = exerciseIndex;
       const key = positionKey(event.fen);
-      if (key) latest.set(key, { event, index });
+      if (key) latest.set(key, { event, index: exerciseIndex });
     });
-    if (lastRepeated >= 0 && events.length - lastRepeated - 1 < 3) return null;
+    if (lastRepeated >= 0 && exerciseIndex - lastRepeated < 3) return null;
     const eligible = [...latest.values()].filter(({ event, index }) => {
-      if (!["incorrect", "timeout"].includes(event.outcome) || events.length - index - 1 < 3) return false;
+      if (!["incorrect", "timeout"].includes(event.outcome) || exerciseIndex - index < 3) return false;
       const fields = event.fen.split(/\s+/);
       const move = Number(fields[5]);
       return (side === "random" || fields[1] === side) && move >= start && move <= end;

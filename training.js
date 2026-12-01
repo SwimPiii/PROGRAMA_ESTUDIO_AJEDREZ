@@ -50,15 +50,30 @@
   }
   function summarizeSession(session, events, endScore, date) {
     const moves = events.filter(event => event.sessionId === session.id);
-    if (moves.length !== session.total) throw new Error("No se puede guardar una sesión incompleta.");
-    return {
-      id: session.id, date, startedAt: session.startedAt, seconds: session.seconds, side: session.side, total: moves.length,
-      correct: moves.filter(move => move.outcome === "correct").length,
-      errors: moves.filter(move => move.outcome === "incorrect").length,
-      timeouts: moves.filter(move => move.outcome === "timeout").length,
+    const exercises = new Map();
+    for (const [index, move] of moves.entries()) {
+      const key = move.exerciseId || `legacy:${index}`;
+      const group = exercises.get(key) || [];
+      group.push(move);
+      exercises.set(key, group);
+    }
+    const results = [...exercises.values()].map(group => group[group.length - 1]);
+    if (results.length !== session.total || results.some(move => move.exerciseId && !move.exerciseEnd)) {
+      throw new Error("No se puede guardar una sesión incompleta.");
+    }
+    const summary = {
+      id: session.id, date, startedAt: session.startedAt, seconds: session.seconds, side: session.side, total: results.length,
+      correct: results.filter(move => move.outcome === "correct").length,
+      errors: results.filter(move => move.outcome === "incorrect").length,
+      timeouts: results.filter(move => move.outcome === "timeout").length,
       best: moves.filter(move => move.grade === "best").length,
       points: moves.reduce((sum, move) => sum + move.delta, 0), endScore
     };
+    if (session.movesPerExercise !== undefined) {
+      summary.movesPerExercise = session.movesPerExercise;
+      summary.decisions = moves.length;
+    }
+    return summary;
   }
   const api = { gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

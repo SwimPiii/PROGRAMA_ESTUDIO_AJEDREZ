@@ -30,9 +30,12 @@
         <input id="username" maxlength="80" autocomplete="username" placeholder="Tu nombre de usuario">
         <p class="hint">Usa el mismo nombre para recuperar tu historial. No es una contraseña.</p>
         <div class="fields">
-          <div><label for="timer-input">SEGUNDOS POR EJERCICIO</label><input id="timer-input" type="number" min="5" max="3600" value="120" inputmode="numeric"></div>
+          <div><label for="timer-input">SEGUNDOS POR DECISIÓN</label><input id="timer-input" type="number" min="5" max="3600" value="120" inputmode="numeric"></div>
           <div><label for="puzzle-count">NÚMERO DE EJERCICIOS</label><input id="puzzle-count" type="number" min="1" max="500" value="10" inputmode="numeric"></div>
         </div>
+        <label for="moves-per-exercise">DECISIONES CONSECUTIVAS POR EJERCICIO</label>
+        <input id="moves-per-exercise" type="number" min="1" max="50" value="1" inputmode="numeric">
+        <p class="hint">Tras cada acierto, Stockfish responde y vuelves a jugar. El reloj se reinicia en cada decisión.</p>
         <label for="side">JUGAR CON</label>
         <select id="side"><option value="random">Blancas o negras (aleatorio)</option><option value="w">Solo blancas</option><option value="b">Solo negras</option></select>
         <label for="interval">INTERVALO DE JUGADAS <span class="optional">OPCIONAL</span></label>

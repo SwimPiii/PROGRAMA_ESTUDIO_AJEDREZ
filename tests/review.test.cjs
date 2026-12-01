@@ -49,3 +49,13 @@ test("limits reviews to 20 percent and spaces them after any repeated position",
   events.push(filler());
   assert.equal(review.chooseReview(events, "w", 1, Infinity, alwaysReview).fen, white);
 });
+
+test("counts sequences, not individual decisions, when spacing reviews", () => {
+  const event = { ...failed(white), exerciseId: "a" };
+  const events = [event,
+    { ...filler(), exerciseId: "b" }, { ...filler(), exerciseId: "b" },
+    { ...filler(), exerciseId: "c" }, { ...filler(), exerciseId: "c" }];
+  assert.equal(review.chooseReview(events, "w", 1, Infinity, alwaysReview), null);
+  events.push({ ...filler(), exerciseId: "d" });
+  assert.equal(review.chooseReview(events, "w", 1, Infinity, alwaysReview), event);
+});

@@ -71,3 +71,23 @@ test("summarizes only the completed session's own exercises", () => {
   });
   assert.throws(() => summarizeSession({ ...session, total: 4 }, events, 980, "2026-01-01T11:00:00Z"), /incompleta/);
 });
+
+test("counts complete sequences as exercises while scoring every decision", () => {
+  const session = { id: "s", startedAt: "2026-01-01T10:00:00Z", seconds: 30, side: "w", total: 2, movesPerExercise: 3 };
+  const events = [
+    { sessionId: "s", exerciseId: "a", exerciseEnd: false, outcome: "correct", grade: "best", delta: 12 },
+    { sessionId: "s", exerciseId: "a", exerciseEnd: true, outcome: "incorrect", grade: "incorrect", delta: -10 },
+    { sessionId: "s", exerciseId: "b", exerciseEnd: false, outcome: "correct", grade: "best", delta: 12 },
+    { sessionId: "s", exerciseId: "b", exerciseEnd: false, outcome: "correct", grade: "best", delta: 12 },
+    { sessionId: "s", exerciseId: "b", exerciseEnd: true, outcome: "correct", grade: "good", delta: 3 }
+  ];
+  const summary = summarizeSession(session, events, 1029, "2026-01-01T11:00:00Z");
+  assert.equal(summary.total, 2);
+  assert.equal(summary.correct, 1);
+  assert.equal(summary.errors, 1);
+  assert.equal(summary.best, 3);
+  assert.equal(summary.decisions, 5);
+  assert.equal(summary.movesPerExercise, 3);
+  assert.equal(summary.points, 29);
+  assert.throws(() => summarizeSession(session, events.slice(0, -1), 1026, "2026-01-01T11:00:00Z"), /incompleta/);
+});
