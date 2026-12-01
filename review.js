@@ -1,0 +1,41 @@
+(function (root) {
+  function positionKey(fen) {
+    if (typeof fen !== "string") return null;
+    const fields = fen.trim().split(/\s+/);
+    return fields.length === 6 ? fields.slice(0, 4).join(" ") : null;
+  }
+  function seenBefore(events, fen) {
+    const key = positionKey(fen);
+    return !!key && events.some(event => positionKey(event.fen) === key);
+  }
+  function matchingPlies(history, finalFen, side, start, end) {
+    let moveNumber = Number(finalFen.split(" ")[5]) - history.filter(move => move.color === "b").length;
+    const plies = [];
+    history.forEach((move, ply) => {
+      if (moveNumber >= start && moveNumber <= end && (side === "random" || side === move.color)) plies.push(ply);
+      if (move.color === "b") moveNumber++;
+    });
+    return plies;
+  }
+  function chooseReview(events, side, start, end, random = Math.random) {
+    const latest = new Map();
+    let lastRepeated = -1;
+    events.forEach((event, index) => {
+      if (event.seen) lastRepeated = index;
+      const key = positionKey(event.fen);
+      if (key) latest.set(key, { event, index });
+    });
+    if (lastRepeated >= 0 && events.length - lastRepeated - 1 < 3) return null;
+    const eligible = [...latest.values()].filter(({ event, index }) => {
+      if (!["incorrect", "timeout"].includes(event.outcome) || events.length - index - 1 < 3) return false;
+      const fields = event.fen.split(/\s+/);
+      const move = Number(fields[5]);
+      return (side === "random" || fields[1] === side) && move >= start && move <= end;
+    });
+    if (!eligible.length || random() >= 0.2) return null;
+    return eligible[Math.floor(random() * eligible.length)].event;
+  }
+  const api = { positionKey, seenBefore, matchingPlies, chooseReview };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  else root.ChessReview = api;
+})(globalThis);

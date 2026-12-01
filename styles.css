@@ -2,7 +2,7 @@
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:radial-gradient(circle at 75% 0,#34483b 0,transparent 35%),var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI",sans-serif;line-height:1.5}
-button,input{font:inherit}
+button,input,select{font:inherit}
 button{cursor:pointer}
 button:disabled{opacity:.55;cursor:not-allowed}
 .shell{width:min(1120px,100% - 40px);margin:auto;padding-bottom:48px}
@@ -16,7 +16,6 @@ button:disabled{opacity:.55;cursor:not-allowed}
 h1,h2,p{margin-top:0}
 .intro h1,.training-heading h1{font-family:Georgia,serif;font-weight:400;font-size:clamp(3.2rem,7vw,5.8rem);line-height:1.02;letter-spacing:-.04em;margin:20px 0}
 .intro h1 em{color:var(--accent);font-weight:400}
-.intro>p:last-child{max-width:380px;color:var(--muted);font-size:1.05rem}
 .card{background:rgba(32,43,41,.96);border:1px solid var(--line);border-radius:20px;box-shadow:0 20px 60px #0003}
 .setup{padding:30px}
 .section-title{display:flex;gap:15px;align-items:start;margin-bottom:25px}
@@ -25,8 +24,8 @@ h1,h2,p{margin-top:0}
 .section-title p,.hint,.database p,.connection p{color:var(--muted);font-size:.82rem;margin:3px 0 0}
 label:not(.rotate){display:block;font-size:.68rem;font-weight:800;letter-spacing:.1em;color:#c5d0c4;margin:18px 0 7px}
 .optional{color:#819387;font-weight:500}
-input:not([type=checkbox]){width:100%;border:1px solid #4b5c53;background:#17211e;border-radius:9px;color:var(--text);padding:11px 12px;min-width:0}
-input:focus-visible,button:focus-visible,.square:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+input:not([type=checkbox]),select{width:100%;border:1px solid #4b5c53;background:#17211e;border-radius:9px;color:var(--text);padding:11px 12px;min-width:0}
+input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .fields{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .database,.connection{display:flex;justify-content:space-between;align-items:center;gap:15px;padding:20px 0;border-bottom:1px solid var(--line)}
 .database strong,.connection strong{font-size:.9rem}
@@ -53,6 +52,7 @@ input:focus-visible,button:focus-visible,.square:focus-visible,summary:focus-vis
 .board-header{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:16px;font-size:.86rem}
 .rotate{display:flex;align-items:center;gap:6px;color:var(--muted);white-space:nowrap}
 .board-status{color:var(--muted);font-size:.85rem;margin:10px 0;min-height:1.3em}
+.seen-before{color:var(--accent);font-size:.85rem;font-weight:700;background:#34443a;border-radius:8px;padding:8px 10px;margin:12px 0 0}
 .board-wrap{position:relative;width:100%;aspect-ratio:1;border-radius:5px;overflow:hidden}
 #chessboard{display:grid;grid-template-columns:repeat(8,1fr);grid-template-rows:repeat(8,1fr);width:100%;height:100%}
 .square{border:0;padding:0;display:grid;place-items:center;min-width:0;min-height:0;touch-action:manipulation}
@@ -70,5 +70,5 @@ input:focus-visible,button:focus-visible,.square:focus-visible,summary:focus-vis
 details{border-top:1px solid var(--line);margin-top:24px;padding-top:15px;color:var(--muted);font-size:.85rem}
 summary{cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font-size:.75rem}
-@media(max-width:760px){.shell{width:calc(100% - 24px)}.topbar{min-height:72px}.topbar>.eyebrow{display:none}.home{grid-template-columns:1fr;gap:24px;padding-top:30px}.intro{padding:0}.intro h1{font-size:3.4rem;margin:12px 0}.intro>p:last-child{font-size:.9rem;margin-bottom:0}.setup{padding:20px}.training-heading{padding:25px 0 16px}.training-layout{grid-template-columns:1fr}.board-card,.result-card{padding:15px}.result-card{margin-top:0}}
+@media(max-width:760px){.shell{width:calc(100% - 24px)}.topbar{min-height:72px}.topbar>.eyebrow{display:none}.home{grid-template-columns:1fr;gap:24px;padding-top:30px}.intro{padding:0}.intro h1{font-size:3.4rem;margin:12px 0}.setup{padding:20px}.training-heading{padding:25px 0 16px}.training-layout{grid-template-columns:1fr}.board-card,.result-card{padding:15px}.result-card{margin-top:0}}
 @media(max-width:360px){.database,.connection{align-items:flex-start;flex-direction:column}.fields{grid-template-columns:1fr}.fields label{margin-top:12px}.stats strong{font-size:.95rem}}

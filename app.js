@@ -8,11 +8,13 @@
   const board = $("chessboard");
   const arrows = $("arrows");
   const storagePrefix = "ajedrez.profile.";
+  const analysisTimeMs = 15000;
   let games = [];
   let chess;
   let profile = null;
   let profileKey = "";
   let session = null;
+  let currentPosition = null;
   let selected = null;
   let solutions = [];
   let resultArrows = [];
@@ -350,7 +352,9 @@
     phase = "result";
     session.completed++;
     const delta = outcome === "correct" ? 10 : outcome === "timeout" ? -20 : -10;
-    profile.events.push({ id: crypto.randomUUID(), date: new Date().toISOString(), delta, outcome });
+    const event = { id: crypto.randomUUID(), date: new Date().toISOString(), delta, outcome, fen: currentPosition.fen, seen: currentPosition.seen };
+    if (outcome !== "correct") event.pgn = currentPosition.raw;
+    profile.events.push(event);
     try { writeLocal(profile); }
     catch (error) { localPending = true; syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error) + ". Reintenta el guardado antes de continuar."; }
     updateProfileSummary();
@@ -438,12 +442,20 @@
       engine.postMessage("uci");
     });
   }
-  function pickPosition() {
+  function getRange() {
     const range = $("interval").value.trim();
     const match = range.match(/^(\d+)\s*-\s*(\d+)$/);
     if (range && (!match || Number(match[1]) < 1 || Number(match[2]) < Number(match[1]))) throw new Error("El intervalo debe tener el formato 20-40.");
-    const start = match ? Number(match[1]) : 1;
-    const end = match ? Number(match[2]) : Infinity;
+    return { start: match ? Number(match[1]) : 1, end: match ? Number(match[2]) : Infinity };
+  }
+  function pickPosition() {
+    const { start, end } = session.range;
+    const review = ChessReview.chooseReview(profile.events, session.side, start, end);
+    if (review) {
+      const candidate = new Chess(review.fen);
+      if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
+      return { candidate, raw: review.pgn || "Partida original no disponible." };
+    }
     const offset = Math.floor(Math.random() * games.length);
     for (let i = 0; i < games.length; i++) {
       const raw = games[(offset + i) % games.length];
@@ -451,16 +463,15 @@
       let loaded;
       try { loaded = candidate.load_pgn(raw, { sloppy: true }); } catch (error) { continue; }
       if (!loaded) continue;
-      const length = candidate.history().length;
-      const first = Math.max(0, (start - 1) * 2);
-      const last = Math.min(length - 1, end === Infinity ? length - 1 : end * 2 - 1);
-      if (last < first) continue;
-      const ply = first + Math.floor(Math.random() * (last - first + 1));
-      for (let j = length; j > ply; j--) candidate.undo();
+      const history = candidate.history({ verbose: true });
+      const plies = ChessReview.matchingPlies(history, candidate.fen(), session.side, start, end);
+      if (!plies.length) continue;
+      const ply = plies[Math.floor(Math.random() * plies.length)];
+      for (let j = history.length; j > ply; j--) candidate.undo();
       if (candidate.game_over()) continue;
       return { candidate, raw };
     }
-    throw new Error("No se encontró una partida PGN válida con posiciones en ese intervalo.");
+    throw new Error("No se encontró una partida PGN válida con posiciones para ese color e intervalo.");
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
@@ -469,14 +480,17 @@
     $("result-description").textContent = "Stockfish está buscando las mejores opciones. El reloj comienza después.";
     boardStatus.textContent = "Analizando la posición…";
     selected = null; resultArrows = [];
+    $("seen-before").hidden = true;
     try {
       const position = pickPosition();
       chess = position.candidate;
+      currentPosition = { fen: chess.fen(), raw: position.raw, seen: ChessReview.seenBefore(profile.events, chess.fen()) };
+      $("seen-before").hidden = !currentPosition.seen;
       $("game-log").textContent = position.raw;
       $("black-bottom").checked = chess.turn() === "b";
       $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total}`;
       renderBoard();
-      solutions = await analyze(chess.fen(), 3, 10000);
+      solutions = await analyze(chess.fen(), 3, analysisTimeMs);
       if (!solutions.length) throw new Error("No hay movimientos analizados.");
       phase = "answering";
       remaining = session.seconds;
@@ -520,7 +534,7 @@
       else if (isMate) evaluation = { type: "mate", value: 1 };
       else if (isDraw) evaluation = { type: "cp", value: 0 };
       else {
-        const answer = await analyze(moveFen, 1, 10000);
+        const answer = await analyze(moveFen, 1, analysisTimeMs);
         evaluation = { type: answer[0].score.type, value: -answer[0].score.value };
       }
       finishExercise(isCorrect(solutions[0].score, evaluation) ? "correct" : "incorrect", move, evaluation);
@@ -539,10 +553,13 @@
       if (!games.length) throw new Error("Selecciona primero una base de partidas PGN.");
       if (typeof window.Chess !== "function") throw new Error("La biblioteca de ajedrez aún no está disponible.");
       const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value);
+      const side = $("side").value;
       if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw new Error("El tiempo debe estar entre 5 y 3600 segundos.");
       if (!Number.isInteger(total) || total < 1 || total > 500) throw new Error("El número de ejercicios debe estar entre 1 y 500.");
+      if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
+      const range = getRange();
       if (window.ajedrezDrive.isSignedIn()) await synchronize();
-      session = { seconds, total, completed: 0 };
+      session = { seconds, total, side, range, completed: 0 };
       $("active-user").textContent = userInput.value.trim();
       $("home").hidden = true; $("training").hidden = false;
       showTime(seconds);

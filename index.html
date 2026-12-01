@@ -10,6 +10,7 @@
   <script src="https://apis.google.com/js/api.js" async defer></script>
   <script src="config.js" defer></script>
   <script src="drive.js" defer></script>
+  <script src="review.js" defer></script>
   <script type="module" src="chess-bridge.js"></script>
   <script src="app.js" defer></script>
 </head>
@@ -17,7 +18,7 @@
   <main class="shell">
     <header class="topbar"><a class="brand" href="./"><span>♞</span><div>ESTUDIO <small>DE AJEDREZ</small></div></a><span class="eyebrow">ENTRENA TU VISIÓN</span></header>
     <section id="home" class="home">
-      <div class="intro"><p class="eyebrow">TU ESPACIO DE ENTRENAMIENTO</p><h1>Cada jugada<br><em>cuenta.</em></h1><p>Practica con posiciones de tus partidas y sigue tu progreso, una decisión cada vez.</p></div>
+      <div class="intro"><p class="eyebrow">TU ESPACIO DE ENTRENAMIENTO</p><h1>Cada jugada<br><em>cuenta.</em></h1></div>
       <div class="card setup">
         <div class="section-title"><span>01</span><div><h2>Prepara tu sesión</h2><p>Elige tu perfil y personaliza el entrenamiento.</p></div></div>
         <label for="username">USUARIO</label>
@@ -27,6 +28,8 @@
           <div><label for="timer-input">SEGUNDOS POR EJERCICIO</label><input id="timer-input" type="number" min="5" max="3600" value="120" inputmode="numeric"></div>
           <div><label for="puzzle-count">NÚMERO DE EJERCICIOS</label><input id="puzzle-count" type="number" min="1" max="500" value="10" inputmode="numeric"></div>
         </div>
+        <label for="side">JUGAR CON</label>
+        <select id="side"><option value="random">Blancas o negras (aleatorio)</option><option value="w">Solo blancas</option><option value="b">Solo negras</option></select>
         <label for="interval">INTERVALO DE JUGADAS <span class="optional">OPCIONAL</span></label>
         <input id="interval" placeholder="Ej. 20-40" inputmode="text">
         <div class="database"><div><strong>Base de partidas</strong><p id="db-status" role="status">Selecciona un archivo PGN para empezar.</p></div><button id="btn-db" class="button secondary" type="button">Elegir PGN</button><input id="db-file" type="file" accept=".pgn,.txt" hidden></div>
@@ -46,6 +49,7 @@
           <div class="stats"><div><span>USUARIO</span><strong id="active-user"></strong></div><div><span>PUNTUACIÓN</span><strong id="score">1000</strong></div><div><span>TIEMPO</span><strong id="timer">00:00</strong></div></div>
           <p id="training-sync" class="sync-note" role="status"></p>
           <div class="board-header"><strong id="exercise-label"></strong><label class="rotate"><input id="black-bottom" type="checkbox"> Rotar tablero</label></div>
+          <p id="seen-before" class="seen-before" hidden>↻ Esta posición ya la viste antes</p>
           <p id="board-status" class="board-status" role="status"></p>
           <div class="board-wrap"><div id="chessboard" aria-label="Tablero de ajedrez"></div><svg id="arrows" viewBox="0 0 800 800" aria-hidden="true"></svg></div>
           <div id="files" class="files"></div>
