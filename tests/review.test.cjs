@@ -24,6 +24,23 @@ test("recognizes previously completed positions regardless of move counters", ()
   assert.equal(review.seenBefore([filler()], white), false);
 });
 
+test("detects only a best move that immediately recaptures on the last capture square", () => {
+  const capture = { from: "b5", to: "c6", captured: "n" };
+  assert.equal(review.captureSquare(capture), "c6");
+  assert.equal(review.isImmediateRecapture(review.captureSquare(capture), "d7c6"), true);
+  assert.equal(review.isImmediateRecapture(review.captureSquare(capture), "g8f6"), false);
+  assert.equal(review.captureSquare({ from: "b5", to: "c6" }), null);
+  assert.equal(review.isImmediateRecapture(null, "d7c6"), false);
+  assert.equal(review.captureSquare(undefined), null);
+});
+
+test("can exclude older review records without capture context", () => {
+  const old = failed(white);
+  const current = { ...failed(black), captureSquare: null };
+  const events = [old, current, ...fillers(10)];
+  assert.equal(review.chooseReview(events, "random", 1, Infinity, alwaysReview, event => event.captureSquare === null), current);
+});
+
 test("reviews failed or timed-out positions only after ten other exercises", () => {
   const event = failed(white);
   assert.equal(review.chooseReview([event, ...fillers(9)], "random", 1, Infinity, alwaysReview), null);

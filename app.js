@@ -10,6 +10,8 @@
   const storagePrefix = "ajedrez.profile.";
   const candidateAnalysisMs = 15000;
   const moveAnalysisMs = 10000;
+  const maxPositionAttempts = 8;
+  const maxAutomaticRecaptures = 16;
   let games = [];
   let chess;
   let profile = null;
@@ -371,7 +373,7 @@
     const finished = !continuation;
     if (finished) session.completed++;
     const { outcome, delta, grade } = result;
-    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: finished, fen: currentPosition.fen, seen: currentPosition.seen };
+    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: finished, fen: currentPosition.fen, seen: currentPosition.seen, captureSquare: currentPosition.captureSquare };
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
     if (finished && session.completed === session.total) {
@@ -486,30 +488,35 @@
     if (range && (!match || Number(match[1]) < 1 || Number(match[2]) < Number(match[1]))) throw new Error("El intervalo debe tener el formato 20-40.");
     return { start: match ? Number(match[1]) : 1, end: match ? Number(match[2]) : Infinity };
   }
-  function pickPosition() {
+  function pickPosition(tried) {
     const { start, end } = session.range;
-    const review = ChessReview.chooseReview(profile.events, session.side, start, end);
+    const review = ChessReview.chooseReview(profile.events, session.side, start, end, Math.random,
+      event => (event.captureSquare === null || /^[a-h][1-8]$/.test(event.captureSquare)) && !tried.has(`review:${event.id}`));
     if (review) {
       const candidate = new Chess(review.fen);
       if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
-      return { candidate, raw: review.pgn || "Partida original no disponible." };
+      tried.add(`review:${review.id}`);
+      return { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare };
     }
     const offset = Math.floor(Math.random() * games.length);
     for (let i = 0; i < games.length; i++) {
-      const raw = games[(offset + i) % games.length];
+      const gameIndex = (offset + i) % games.length;
+      const raw = games[gameIndex];
       const candidate = new Chess();
       let loaded;
       try { loaded = candidate.load_pgn(raw, { sloppy: true }); } catch (error) { continue; }
       if (!loaded) continue;
       const history = candidate.history({ verbose: true });
-      const plies = ChessReview.matchingPlies(history, candidate.fen(), session.side, start, end);
+      const plies = ChessReview.matchingPlies(history, candidate.fen(), session.side, start, end)
+        .filter(ply => !tried.has(`${gameIndex}:${ply}`));
       if (!plies.length) continue;
       const ply = plies[Math.floor(Math.random() * plies.length)];
+      tried.add(`${gameIndex}:${ply}`);
       for (let j = history.length; j > ply; j--) candidate.undo();
       if (candidate.game_over()) continue;
-      return { candidate, raw };
+      return { candidate, raw, captureSquare: ChessReview.captureSquare(history[ply - 1]) };
     }
-    throw new Error("No se encontró una partida PGN válida con posiciones para ese color e intervalo.");
+    return null;
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
@@ -523,16 +530,27 @@
     selected = null; resultArrows = []; lastReply = null;
     $("seen-before").hidden = true;
     try {
-      const position = pickPosition();
+      const tried = new Set();
+      let position = null;
+      for (let attempt = 0; attempt < maxPositionAttempts; attempt++) {
+        position = pickPosition(tried);
+        if (!position) break;
+        const found = await analyze(position.candidate.fen(), 3, candidateAnalysisMs);
+        if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) {
+          solutions = found;
+          break;
+        }
+        position = null;
+        boardStatus.textContent = `Buscando otra posición: descartada una recaptura inmediata (${attempt + 1}/${maxPositionAttempts}).`;
+      }
+      if (!position) throw new Error("No se encontró una posición válida sin recaptura inmediata entre las posiciones probadas. Amplía el intervalo o usa otra base y vuelve a intentarlo.");
       chess = position.candidate;
-      currentPosition = { fen: chess.fen(), raw: position.raw, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
+      currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
       $("seen-before").hidden = !currentPosition.seen;
       $("game-log").textContent = position.raw;
       $("black-bottom").checked = chess.turn() === "b";
       updateExerciseLabel();
       renderBoard();
-      solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
-      if (!solutions.length) throw new Error("No hay movimientos analizados.");
       phase = "answering";
       remaining = session.seconds;
       $("result-title").textContent = "Tu turno";
@@ -553,22 +571,24 @@
     phase = "preparing"; setBusy(true);
     $("next").hidden = true;
     if (pendingContinuation) {
-      const { move, reply, feedback } = pendingContinuation;
-      chess.move({ from: move.from, to: move.to, promotion: move.promotion });
-      chess.move({ from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), promotion: reply.uci[4] });
+      const { moves, feedback, preparedSolutions, automatic } = pendingContinuation;
+      for (const move of moves) chess.move({ from: move.from, to: move.to, promotion: move.promotion });
+      const reply = moves[moves.length - 1];
       pendingContinuation = null;
-      lastReply = { from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), san: reply.san, feedback };
+      lastReply = { from: reply.from, to: reply.to, san: reply.san, feedback: feedback + (automatic.length ? ` Recaptura${automatic.length === 1 ? "" : "s"} automática${automatic.length === 1 ? "" : "s"}: ${automatic.join(", ")} (sin puntuar).` : "") };
       currentPosition.decision++;
       currentPosition.fen = chess.fen();
+      currentPosition.captureSquare = ChessReview.captureSquare(reply);
       currentPosition.seen = ChessReview.seenBefore(profile.events, currentPosition.fen);
       $("seen-before").hidden = !currentPosition.seen;
       updateExerciseLabel();
       resultArrows = [];
       renderBoard();
       boardStatus.textContent = `Stockfish respondió ${reply.san}. Analizando tu siguiente decisión…`;
+      solutions = preparedSolutions;
     } else boardStatus.textContent = "Analizando tu siguiente decisión…";
     try {
-      solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
+      if (!solutions) solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
       phase = "answering";
       remaining = session.seconds;
       $("result-title").textContent = "Tu turno";
@@ -584,6 +604,42 @@
       $("next").textContent = "Reintentar análisis";
       $("next").hidden = false;
     } finally { setBusy(false); }
+  }
+  async function prepareContinuation(move) {
+    const moves = [];
+    const automatic = [];
+    function apply(input) {
+      const played = chess.move(input);
+      if (!played) throw new Error("No se pudo aplicar una jugada de la secuencia.");
+      moves.push(played);
+      return played;
+    }
+    function applyEngineMove(engineMove) {
+      return apply({ from: engineMove.uci.slice(0, 2), to: engineMove.uci.slice(2, 4), promotion: engineMove.uci[4] });
+    }
+    try {
+      apply({ from: move.from, to: move.to, promotion: move.promotion });
+      while (true) {
+        boardStatus.textContent = automatic.length ? "Resolviendo recapturas automáticas y analizando la continuación…" : "¡Correcto! Stockfish está preparando la respuesta del rival…";
+        const reply = applyEngineMove((await analyze(chess.fen(), 1, candidateAnalysisMs))[0]);
+        if (chess.game_over()) {
+          return { terminalReason: chess.in_checkmate() ? "La respuesta del rival terminó la partida en jaque mate." : "La respuesta del rival terminó la partida en tablas." };
+        }
+        const preparedSolutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
+        if (!ChessReview.isImmediateRecapture(ChessReview.captureSquare(reply), preparedSolutions[0].uci)) {
+          return { continuation: { moves, preparedSolutions, automatic } };
+        }
+        automatic.push(applyEngineMove(preparedSolutions[0]).san);
+        if (chess.game_over()) {
+          return { terminalReason: chess.in_checkmate() ? "Una recaptura automática terminó la partida en jaque mate." : "Una recaptura automática terminó la partida en tablas." };
+        }
+        if (automatic.length >= maxAutomaticRecaptures) {
+          return { terminalReason: "La secuencia terminó tras varias recapturas automáticas." };
+        }
+      }
+    } finally {
+      for (let i = 0; i < moves.length; i++) chess.undo();
+    }
   }
   function stopAnalysis() {
     clearTimeout(analysisGuard);
@@ -779,17 +835,9 @@
         if (isMate || isDraw) {
           terminalReason = isMate ? "La partida terminó en jaque mate." : "La partida terminó en tablas.";
         } else {
-          boardStatus.textContent = "¡Correcto! Stockfish está preparando la respuesta del rival…";
-          chess.move({ from: move.from, to: move.to, promotion: move.promotion });
-          try {
-            const reply = (await analyze(chess.fen(), 1, candidateAnalysisMs))[0];
-            chess.move({ from: reply.uci.slice(0, 2), to: reply.uci.slice(2, 4), promotion: reply.uci[4] });
-            const opponentMate = chess.in_checkmate();
-            const opponentDraw = chess.in_draw();
-            chess.undo();
-            if (opponentMate || opponentDraw) terminalReason = opponentMate ? "La respuesta del rival terminó la partida en jaque mate." : "La respuesta del rival terminó la partida en tablas.";
-            else continuation = { move, reply };
-          } finally { chess.undo(); }
+          const prepared = await prepareContinuation(move);
+          continuation = prepared.continuation || null;
+          terminalReason = prepared.terminalReason || "";
         }
       }
       finishExercise(result, move, evaluation, continuation, terminalReason);

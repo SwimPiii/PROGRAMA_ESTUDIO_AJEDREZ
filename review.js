@@ -8,6 +8,12 @@
     const key = positionKey(fen);
     return !!key && events.some(event => positionKey(event.fen) === key);
   }
+  function captureSquare(move) {
+    return move && move.captured ? move.to : null;
+  }
+  function isImmediateRecapture(square, uci) {
+    return !!square && typeof uci === "string" && uci.slice(2, 4) === square;
+  }
   function matchingPlies(history, finalFen, side, start, end) {
     let moveNumber = Number(finalFen.split(" ")[5]) - history.filter(move => move.color === "b").length;
     const plies = [];
@@ -17,7 +23,7 @@
     });
     return plies;
   }
-  function chooseReview(events, side, start, end, random = Math.random) {
+  function chooseReview(events, side, start, end, random = Math.random, canReview = () => true) {
     const latest = new Map();
     let lastRepeated = -1;
     let exerciseIndex = -1;
@@ -34,12 +40,12 @@
       if (!["incorrect", "timeout"].includes(event.outcome) || exerciseIndex - index < 10) return false;
       const fields = event.fen.split(/\s+/);
       const move = Number(fields[5]);
-      return (side === "random" || fields[1] === side) && move >= start && move <= end;
+      return (side === "random" || fields[1] === side) && move >= start && move <= end && canReview(event);
     });
     if (!eligible.length || random() >= 0.05) return null;
     return eligible[Math.floor(random() * eligible.length)].event;
   }
-  const api = { positionKey, seenBefore, matchingPlies, chooseReview };
+  const api = { positionKey, seenBefore, captureSquare, isImmediateRecapture, matchingPlies, chooseReview };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessReview = api;
 })(globalThis);

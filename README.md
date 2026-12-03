@@ -11,6 +11,8 @@ Entrenador web adaptable a móviles con posiciones extraídas de partidas PGN y 
 
 Stockfish analiza hasta tres alternativas durante 15 segundos y calcula la respuesta del rival durante otros 15 segundos cuando debe continuar la secuencia. Si la jugada elegida no está entre las alternativas, se analiza durante 10 segundos; el reloj se detiene durante estos análisis. Las valoraciones se muestran desde el lado que juega. Al terminar el ejercicio, las flechas verde, amarilla y naranja representan respectivamente la primera, segunda y tercera opción de la última decisión; si hay menos movimientos legales, se muestran los disponibles.
 
+Para evitar recapturas inmediatas evidentes, se descarta una posición inicial si la mejor jugada del motor captura en la misma casilla donde el rival acaba de capturar. Se prueban hasta ocho posiciones; si no se encuentra ninguna, amplía el intervalo o usa otra base. En secuencias, esas recapturas las juega automáticamente el motor sin puntuarlas ni consumir una decisión, y el rival responde antes del siguiente turno. Esta regla no identifica todas las jugadas obvias y depende de la jugada anterior disponible en la partida. Los antiguos registros de repaso sin ese dato se conservan, pero no se proponen como repaso programado.
+
 La puntuación inicial sigue siendo 1000 y se mantiene la puntuación ya ganada con el sistema anterior. La nueva puntuación se aplica a los ejercicios posteriores:
 
 - Mejor jugada del motor: **+12**.
