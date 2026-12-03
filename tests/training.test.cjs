@@ -15,6 +15,16 @@ test("rewards the best move more than similarly evaluated alternatives", () => {
   assert.deepEqual(gradeMove(best, cp(-11), false), { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" });
 });
 
+test("accepts a larger loss only while retaining a substantial winning advantage", () => {
+  assert.equal(gradeMove(cp(354), cp(230), false).delta, 1);
+  assert.equal(gradeMove(cp(500), cp(400), false).delta, 1);
+  assert.equal(gradeMove(cp(350), cp(200), false).delta, 1);
+  assert.equal(gradeMove(cp(351), cp(200), false).delta, -10);
+  assert.equal(gradeMove(cp(300), cp(199), false).delta, -10);
+  assert.equal(gradeMove(cp(500), cp(100), false).delta, -10);
+  assert.equal(gradeMove(cp(0), cp(-51), false).delta, -10);
+});
+
 test("grades mate improvements and slower or faster mates from the player's perspective", () => {
   assert.equal(gradeMove(mate(3), mate(3), false).delta, 5);
   assert.equal(gradeMove(mate(3), mate(5), false).delta, 3);

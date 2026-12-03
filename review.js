@@ -29,14 +29,14 @@
       const key = positionKey(event.fen);
       if (key) latest.set(key, { event, index: exerciseIndex });
     });
-    if (lastRepeated >= 0 && exerciseIndex - lastRepeated < 3) return null;
+    if (lastRepeated >= 0 && exerciseIndex - lastRepeated < 10) return null;
     const eligible = [...latest.values()].filter(({ event, index }) => {
-      if (!["incorrect", "timeout"].includes(event.outcome) || exerciseIndex - index < 3) return false;
+      if (!["incorrect", "timeout"].includes(event.outcome) || exerciseIndex - index < 10) return false;
       const fields = event.fen.split(/\s+/);
       const move = Number(fields[5]);
       return (side === "random" || fields[1] === side) && move >= start && move <= end;
     });
-    if (!eligible.length || random() >= 0.2) return null;
+    if (!eligible.length || random() >= 0.05) return null;
     return eligible[Math.floor(random() * eligible.length)].event;
   }
   const api = { positionKey, seenBefore, matchingPlies, chooseReview };

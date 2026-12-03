@@ -79,6 +79,11 @@ input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visi
 .result-line{display:flex;align-items:center;gap:10px;background:#17211e;border:1px solid var(--line);border-radius:9px;padding:10px 12px;font-size:.85rem}
 .result-line .dot{width:10px;height:10px;border-radius:50%;background:var(--dot);flex:none}
 .result-line strong{margin-left:auto;color:var(--text);white-space:nowrap}
+.analysis-panel{margin-top:20px;padding:14px;background:#17211e;border:1px solid var(--line);border-radius:10px}
+.analysis-panel h3{margin:0 0 8px;font-size:1rem}
+.analysis-panel p{font-size:.85rem;overflow-wrap:anywhere}
+.analysis-controls{display:flex;gap:8px;flex-wrap:wrap}
+.analysis-controls .button{flex:1}
 details{border-top:1px solid var(--line);margin-top:24px;padding-top:15px;color:var(--muted);font-size:.85rem}
 summary{cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font-size:.75rem}

@@ -8,7 +8,8 @@
     let grade = null;
     if (best.type === "cp" && played.type === "cp") {
       const loss = Math.max(0, best.value - played.value);
-      grade = loss <= 10 ? "excellent" : loss <= 25 ? "good" : loss <= 50 ? "acceptable" : null;
+      grade = loss <= 10 ? "excellent" : loss <= 25 ? "good" :
+        loss <= 50 || (played.value >= 200 && loss <= 150) ? "acceptable" : null;
     } else if (best.type === "mate" && played.type === "mate") {
       if (Math.sign(best.value) === Math.sign(played.value)) {
         const loss = Math.max(0, played.value - best.value);

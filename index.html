@@ -10,10 +10,6 @@
   <link rel="apple-touch-icon" sizes="180x180" href="assets/icon-180.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="stylesheet" href="styles.css">
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
-  <script src="https://apis.google.com/js/api.js" async defer></script>
-  <script src="config.js" defer></script>
-  <script src="drive.js" defer></script>
   <script src="review.js" defer></script>
   <script src="training.js" defer></script>
   <script type="module" src="chess-bridge.js"></script>
@@ -41,9 +37,7 @@
         <label for="interval">INTERVALO DE JUGADAS <span class="optional">OPCIONAL</span></label>
         <input id="interval" placeholder="Ej. 20-40" inputmode="text">
         <div class="database"><div><strong>Base de partidas</strong><p id="db-status" role="status">Selecciona un archivo PGN para empezar.</p></div><button id="btn-db" class="button secondary" type="button">Elegir PGN</button><input id="db-file" type="file" accept=".pgn,.txt" hidden></div>
-        <div class="connection"><div><strong>Tu progreso, a salvo</strong><p id="sync-status" role="status">Conecta Drive para recuperar y guardar tu historial.</p></div><button id="connect-drive" class="button secondary" type="button">Conectar Drive</button></div>
-        <button id="save-pgn" class="button secondary wide" type="button" disabled>Guardar PGN actual en Drive</button>
-        <p class="hint">La base guardada es compartida por todos los usuarios de esta carpeta y se carga al conectar Drive. Elegir otro PGN la sustituye solo para esta sesión.</p>
+        <p id="sync-status" class="hint" role="status">El progreso se guarda únicamente en este navegador y dispositivo.</p>
         <div id="profile-summary" class="profile-summary" aria-live="polite"></div>
         <button id="reset-profile" class="button secondary reset-button" type="button" disabled>Reiniciar estadísticas</button>
         <details id="history" hidden><summary>Ver historial por día</summary><div id="history-list" class="history-list"></div></details>
@@ -70,6 +64,19 @@
           <div id="result-lines" class="result-lines"></div>
           <div id="session-result" class="session-result" hidden aria-live="polite"></div>
           <button id="retry-save" class="button secondary wide" type="button" hidden>Reintentar guardado</button>
+          <button id="open-analysis" class="button secondary wide" type="button" hidden>Analizar posición</button>
+          <div id="analysis-panel" class="analysis-panel" hidden>
+            <h3>Análisis libre</h3>
+            <p id="analysis-status" role="status"></p>
+            <p id="analysis-line"></p>
+            <div class="analysis-controls">
+              <button id="analysis-back" class="button secondary" type="button">← Atrás</button>
+              <button id="analysis-forward" class="button secondary" type="button">Adelante →</button>
+              <button id="analysis-retry" class="button secondary" type="button" hidden>Reintentar motor</button>
+            </div>
+            <p class="hint">Mueve cualquier pieza legal para explorar otra línea. Adelante sigue la variante guardada o la mejor jugada del motor.</p>
+            <button id="close-analysis" class="button secondary wide" type="button">Volver al resultado</button>
+          </div>
           <button id="next" class="button primary wide" type="button" hidden>Siguiente ejercicio <span>→</span></button>
           <details><summary>Ver partida completa</summary><pre id="game-log"></pre></details>
         </aside>

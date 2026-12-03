@@ -26,15 +26,17 @@
   let remaining = 0;
   let phase = "home";
   let worker = null;
-  let syncing = null;
-  let syncAgain = false;
+  let analysisWorker = null;
+  let analysisGuard = null;
+  let analysisMoves = [];
+  let analysisIndex = 0;
+  let analysisBest = null;
+  let analysisSnapshot = null;
   let handleDB;
   let rememberedHandle = null;
   let localPending = false;
   let resetting = false;
-  let selectedFile = null;
   let fileSelectionVersion = 0;
-  let explicitlySelected = false;
   new MutationObserver(() => { $("training-sync").textContent = syncStatus.textContent; }).observe(syncStatus, { childList: true, characterData: true, subtree: true });
   $("training-sync").textContent = syncStatus.textContent;
 
@@ -68,15 +70,6 @@
   function readLocal(key) {
     const raw = localStorage.getItem(storagePrefix + key);
     return raw ? ChessTraining.pruneHistory(validProfile(JSON.parse(raw), key)) : { version: 1, userKey: key, events: [], sessions: [], resetAt: null };
-  }
-  function mergeEvents(a, b) {
-    const events = new Map();
-    for (const event of [...a, ...b]) {
-      const previous = events.get(event.id);
-      if (previous && JSON.stringify(previous) !== JSON.stringify(event)) throw new Error("Hay un conflicto en el historial; no se ha sobrescrito.");
-      events.set(event.id, event);
-    }
-    return [...events.values()].sort((x, y) => x.date.localeCompare(y.date) || x.id.localeCompare(y.id));
   }
   function score(data) { return 1000 + data.events.reduce((sum, event) => sum + event.delta, 0); }
   function writeLocal(data) { localStorage.setItem(storagePrefix + data.userKey, JSON.stringify(data)); }
@@ -149,38 +142,6 @@
     element("text", { x: 35, y: 145 }, "Más antigua");
     element("text", { x: 345, y: 145, "text-anchor": "end" }, "Más reciente");
   }
-  async function synchronize() {
-    if (!profile || !window.ajedrezDrive.isSignedIn()) return;
-    if (syncing) { syncAgain = true; return syncing; }
-    const key = profileKey;
-    syncing = (async () => {
-      do {
-        syncAgain = false;
-        const remote = await window.ajedrezDrive.load(key);
-        const remoteProfile = remote ? validProfile(remote, key) : null;
-        let local = readLocal(key);
-        local.events = mergeEvents(local.events, remoteProfile ? remoteProfile.events : []);
-        local.sessions = mergeEvents(local.sessions, remoteProfile ? remoteProfile.sessions : []);
-        const resets = [local.resetAt, remoteProfile && remoteProfile.resetAt];
-        if (profileKey === key) {
-          local.events = mergeEvents(local.events, profile.events);
-          local.sessions = mergeEvents(local.sessions, profile.sessions);
-          resets.push(profile.resetAt);
-        }
-        local.resetAt = resets.filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || null;
-        local = ChessTraining.pruneHistory(local);
-        writeLocal(local);
-        if (profileKey === key) { profile = local; updateProfileSummary(); }
-        await window.ajedrezDrive.save(key, local);
-      } while (syncAgain && profileKey === key);
-      if (profileKey === key) syncStatus.textContent = "Historial guardado en Google Drive.";
-    })();
-    try { await syncing; }
-    catch (error) {
-      syncStatus.textContent = "No se ha sincronizado con Drive: " + errorText(error) + " El progreso local sigue pendiente.";
-      throw error;
-    } finally { syncing = null; }
-  }
   function selectProfile() {
     const name = userInput.value.trim();
     if (!name) throw new Error("Escribe un usuario para continuar.");
@@ -193,77 +154,29 @@
     catch (error) { profile = null; updateProfileSummary(); homeError.textContent = errorText(error); }
   });
   userInput.addEventListener("input", updateProfileSummary);
-  $("reset-profile").addEventListener("click", async () => {
-    if (!window.ajedrezDrive.isSignedIn()) {
-      homeError.textContent = "Conecta Google Drive antes de reiniciar las estadísticas.";
-      return;
-    }
+  $("reset-profile").addEventListener("click", () => {
     const name = userInput.value.trim();
-    if (!name || !window.confirm(`¿Reiniciar las estadísticas de «${name}»?\n\nSe borrarán su puntuación, historial y posiciones pendientes de repaso. Volverá a 1000 puntos. Esta acción no se puede deshacer.`)) return;
+    if (!name || !window.confirm(`¿Reiniciar las estadísticas de «${name}» en este navegador?\n\nSe borrarán su puntuación, historial y posiciones pendientes de repaso. Volverá a 1000 puntos. Esta acción no se puede deshacer.`)) return;
     resetting = true;
     $("reset-profile").disabled = true;
-    $("connect-drive").disabled = true;
     $("start").disabled = true;
     userInput.disabled = true;
-    let resetSaved = false;
     try {
       homeError.textContent = "";
-      if (syncing) await syncing;
       selectProfile();
-      await synchronize();
       const updated = ChessTraining.resetProfile(profile, Date.now());
       writeLocal(updated);
       profile = updated;
-      resetSaved = true;
       updateProfileSummary();
-      syncStatus.textContent = "Estadísticas reiniciadas aquí; sincronizando con Drive…";
-      await synchronize();
-      syncStatus.textContent = "Estadísticas reiniciadas y guardadas en Drive.";
+      syncStatus.textContent = "Estadísticas reiniciadas en este navegador.";
     } catch (error) {
-      homeError.textContent = resetSaved
-        ? "Estadísticas reiniciadas en este dispositivo, pero pendientes de sincronizar con Drive: " + errorText(error)
-        : "No se han reiniciado las estadísticas: " + errorText(error);
+      homeError.textContent = "No se han reiniciado las estadísticas: " + errorText(error);
     } finally {
       resetting = false;
       userInput.disabled = false;
       $("reset-profile").disabled = !name;
-      $("connect-drive").disabled = false;
       $("start").disabled = false;
     }
-  });
-  $("connect-drive").addEventListener("click", async () => {
-    try {
-      selectProfile();
-      homeError.textContent = "";
-      $("connect-drive").disabled = true;
-      $("start").disabled = true;
-      syncStatus.textContent = "Conectando con Google Drive…";
-      if (!window.ajedrezDrive.isSignedIn()) await window.ajedrezDrive.signIn();
-      await synchronize();
-      $("connect-drive").textContent = "Sincronizar Drive";
-      if (!explicitlySelected) {
-        const selectionVersion = fileSelectionVersion;
-        try {
-          dbStatus.textContent = "Buscando la base de partidas en Drive…";
-          const file = await window.ajedrezDrive.loadDatabase();
-          if (selectionVersion === fileSelectionVersion) {
-            if (file) await loadFile(file, "drive", selectionVersion);
-            else dbStatus.textContent = games.length ? "No hay PGN en Drive; se conserva el archivo local cargado." : "No hay PGN en Drive. Selecciona uno para empezar.";
-          }
-        } catch (error) {
-          dbStatus.textContent = "No se pudo cargar el PGN de Drive: " + errorText(error);
-        }
-      }
-    } catch (error) {
-      syncStatus.textContent = "No se ha conectado o sincronizado: " + errorText(error);
-    } finally {
-      $("connect-drive").disabled = false;
-      $("start").disabled = false;
-      $("save-pgn").disabled = !selectedFile || !window.ajedrezDrive.isSignedIn();
-    }
-  });
-  window.ajedrezDrive.initialize().catch(error => {
-    syncStatus.textContent = "Drive no disponible: " + errorText(error);
   });
 
   function openHandleDB() {
@@ -289,38 +202,22 @@
       tx.onabort = () => reject(tx.error || new Error("No se pudo guardar la referencia al archivo."));
     });
   }
-  async function loadFile(file, source = "local", expectedVersion = fileSelectionVersion) {
+  async function loadFile(file, expectedVersion = fileSelectionVersion) {
     dbStatus.textContent = `Leyendo ${file.name}…`;
     const text = await file.text();
-    if (expectedVersion !== fileSelectionVersion) return;
+    if (expectedVersion !== fileSelectionVersion) return false;
     const parsed = text.replace(/^\uFEFF/, "").trim().split(/\r?\n\s*\r?\n(?=\s*\[[A-Za-z0-9_]+\s+")/).filter(part => part.trim());
     if (!parsed.length) throw new Error("El archivo PGN está vacío.");
     games = parsed;
-    selectedFile = file;
-    if (source === "local") localStorage.setItem("ajedrez.lastFile", file.name);
-    $("save-pgn").disabled = !window.ajedrezDrive.isSignedIn();
-    dbStatus.textContent = `${file.name} ${source === "drive" ? "(Drive)" : "(archivo local)"} · ${games.length} partida${games.length === 1 ? "" : "s"} cargada${games.length === 1 ? "" : "s"}.`;
+    localStorage.setItem("ajedrez.lastFile", file.name);
+    dbStatus.textContent = `${file.name} (archivo local) · ${games.length} partida${games.length === 1 ? "" : "s"} cargada${games.length === 1 ? "" : "s"}.`;
+    return true;
   }
-  $("save-pgn").addEventListener("click", async () => {
-    if (!selectedFile) return;
-    $("save-pgn").disabled = true;
-    $("btn-db").disabled = true;
-    $("connect-drive").disabled = true;
-    $("start").disabled = true;
-    try {
-      dbStatus.textContent = "Subiendo la base de partidas a Drive…";
-      await window.ajedrezDrive.saveDatabase(selectedFile, (uploaded, total) => {
-        dbStatus.textContent = `Subiendo PGN a Drive: ${Math.floor(uploaded * 100 / total)} %.`;
-      });
-      dbStatus.textContent = "Base de partidas guardada en Drive. Se cargará al conectar en otros dispositivos.";
-    } catch (error) { dbStatus.textContent = "No se pudo guardar el PGN en Drive: " + errorText(error); }
-    finally {
-      $("save-pgn").disabled = !window.ajedrezDrive.isSignedIn();
-      $("btn-db").disabled = false;
-      $("connect-drive").disabled = false;
-      $("start").disabled = false;
-    }
-  });
+  async function rememberFile(file) {
+    const id = crypto.randomUUID();
+    localStorage.setItem("ajedrez.fileCacheId", id);
+    await handleStore("readwrite", { id, file });
+  }
   $("btn-db").addEventListener("click", async () => {
     try {
       if (window.showOpenFilePicker) {
@@ -329,8 +226,9 @@
           rememberedHandle = null;
           $("btn-db").textContent = "Elegir PGN";
           if (await handle.requestPermission({ mode: "read" }) === "granted") {
-            explicitlySelected = true; fileSelectionVersion++;
-            await loadFile(await handle.getFile());
+            fileSelectionVersion++;
+            const selectionVersion = fileSelectionVersion;
+            await loadFile(await handle.getFile(), selectionVersion);
             return;
           }
           dbStatus.textContent = "Permiso denegado. Elige el archivo PGN de nuevo.";
@@ -338,9 +236,10 @@
         }
         const handles = await window.showOpenFilePicker({ types: [{ description: "Partidas PGN", accept: { "application/x-chess-pgn": [".pgn"], "text/plain": [".txt"] } }], multiple: false });
         const handle = handles[0];
-        explicitlySelected = true; fileSelectionVersion++;
-        await loadFile(await handle.getFile());
-        try { await handleStore("readwrite", handle); }
+        fileSelectionVersion++;
+        const selectionVersion = fileSelectionVersion;
+        if (!await loadFile(await handle.getFile(), selectionVersion)) return;
+        try { await rememberFile(handle); }
         catch (error) { dbStatus.textContent += " No se pudo recordar el archivo: " + errorText(error); }
       } else $("db-file").click();
     } catch (error) {
@@ -350,8 +249,13 @@
   $("db-file").addEventListener("change", async event => {
     const file = event.target.files[0];
     if (!file) return;
-    explicitlySelected = true; fileSelectionVersion++;
-    try { await loadFile(file); }
+    fileSelectionVersion++;
+    const selectionVersion = fileSelectionVersion;
+    try {
+      if (!await loadFile(file, selectionVersion)) return;
+      try { await rememberFile(file); }
+      catch (error) { dbStatus.textContent += " No se pudo guardar una copia local: " + errorText(error); }
+    }
     catch (error) { dbStatus.textContent = "No se pudo cargar el archivo: " + errorText(error); }
     event.target.value = "";
   });
@@ -359,12 +263,16 @@
     const selectionVersion = fileSelectionVersion;
     const last = localStorage.getItem("ajedrez.lastFile");
     if (last) dbStatus.textContent = `Último archivo: ${last}. Selecciónalo de nuevo si es necesario.`;
-    if (!window.showOpenFilePicker) return;
     try {
-      const handle = await handleStore("readonly");
-      if (handle && await handle.queryPermission({ mode: "read" }) === "granted") await loadFile(await handle.getFile(), "local", selectionVersion);
-      else if (handle && selectionVersion === fileSelectionVersion) {
-        rememberedHandle = handle;
+      let saved = await handleStore("readonly");
+      if (saved && saved.id && saved.file) {
+        if (saved.id !== localStorage.getItem("ajedrez.fileCacheId")) return;
+        saved = saved.file;
+      } else if (saved && last && saved.name !== last) return;
+      if (saved instanceof File) await loadFile(saved, selectionVersion);
+      else if (saved && await saved.queryPermission({ mode: "read" }) === "granted") await loadFile(await saved.getFile(), selectionVersion);
+      else if (saved && window.showOpenFilePicker && selectionVersion === fileSelectionVersion) {
+        rememberedHandle = saved;
         $("btn-db").textContent = "Recuperar PGN";
       }
     } catch (error) { dbStatus.textContent = "No se pudo recuperar el último archivo: " + errorText(error); }
@@ -474,8 +382,7 @@
     try { writeLocal(profile); }
     catch (error) { localPending = true; syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error) + ". Reintenta el guardado antes de continuar."; }
     updateProfileSummary();
-    if (!localPending && window.ajedrezDrive.isSignedIn()) synchronize().catch(() => {});
-    else if (!localPending) syncStatus.textContent = "Progreso guardado solo en este navegador. Conecta Drive para sincronizar.";
+    if (!localPending) syncStatus.textContent = "Progreso guardado solo en este navegador.";
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
     $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el lado que juega.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
@@ -487,6 +394,8 @@
     $("next").textContent = session.completed >= session.total ? "Finalizar entrenamiento →" : "Siguiente ejercicio →";
     $("next").hidden = !finished;
     $("next").disabled = localPending;
+    $("open-analysis").hidden = !finished;
+    $("open-analysis").disabled = localPending;
     $("retry-save").hidden = !localPending;
     setBusy(false);
     renderBoard();
@@ -509,9 +418,9 @@
       localPending = false;
       $("retry-save").hidden = true;
       $("next").disabled = false;
+      $("open-analysis").disabled = false;
       setBusy(false);
-      if (window.ajedrezDrive.isSignedIn()) synchronize().catch(() => {});
-      else syncStatus.textContent = "Progreso guardado solo en este navegador. Conecta Drive para sincronizar.";
+      syncStatus.textContent = "Progreso guardado solo en este navegador.";
       if (pendingContinuation) continueSequence();
     } catch (error) { syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error); }
   });
@@ -605,6 +514,7 @@
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
     pendingContinuation = null;
+    $("open-analysis").hidden = true;
     $("next").hidden = true; $("result-lines").replaceChildren();
     $("session-result").hidden = true;
     $("result-title").textContent = "Preparando posición";
@@ -675,9 +585,163 @@
       $("next").hidden = false;
     } finally { setBusy(false); }
   }
+  function stopAnalysis() {
+    clearTimeout(analysisGuard);
+    analysisGuard = null;
+    if (analysisWorker) analysisWorker.terminate();
+    analysisWorker = null;
+  }
+  function updateAnalysis() {
+    stopAnalysis();
+    selected = null;
+    analysisBest = null;
+    const last = analysisMoves[analysisIndex - 1];
+    lastReply = last ? { from: last.from, to: last.to } : null;
+    resultArrows = [];
+    renderBoard();
+    $("analysis-back").disabled = analysisIndex === 0;
+    $("analysis-forward").disabled = analysisIndex >= analysisMoves.length;
+    $("analysis-retry").hidden = true;
+    $("analysis-line").textContent = "";
+    boardStatus.textContent = `Análisis libre · juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
+    if (chess.game_over()) {
+      $("analysis-status").textContent = chess.in_checkmate() ? "Jaque mate." : "Partida terminada en tablas.";
+      return;
+    }
+    $("analysis-status").textContent = "Stockfish está analizando una línea…";
+    try {
+      const engine = new Worker("engine/stockfish.js");
+      analysisWorker = engine;
+      const fen = chess.fen();
+      const side = chess.turn();
+      let stage = "uci";
+      const fail = message => {
+        if (analysisWorker !== engine) return;
+        stopAnalysis();
+        $("analysis-status").textContent = message;
+        $("analysis-retry").hidden = false;
+      };
+      analysisGuard = setTimeout(() => fail("Stockfish no respondió. Reintenta el análisis."), 30000);
+      engine.addEventListener("error", () => fail("No se pudo ejecutar Stockfish. Reintenta el análisis."));
+      engine.addEventListener("message", event => {
+        if (analysisWorker !== engine) return;
+        const data = typeof event.data === "string" ? event.data : event.data && event.data.data;
+        if (typeof data !== "string") return;
+        for (const line of data.split(/\r?\n/)) {
+          if (stage === "uci" && line.startsWith("uciok")) {
+            stage = "ready";
+            engine.postMessage("setoption name MultiPV value 1");
+            engine.postMessage("isready");
+          } else if (stage === "ready" && line.startsWith("readyok")) {
+            stage = "search";
+            engine.postMessage("position fen " + fen);
+            engine.postMessage("go infinite");
+          } else if (stage === "search" && line.startsWith("info ")) {
+            const parts = line.split(/\s+/), scoreIndex = parts.indexOf("score"), pvIndex = parts.indexOf("pv");
+            if (scoreIndex < 0 || pvIndex < 0 || !["cp", "mate"].includes(parts[scoreIndex + 1]) ||
+                parts.includes("lowerbound") || parts.includes("upperbound")) continue;
+            const value = Number(parts[scoreIndex + 2]);
+            if (!Number.isFinite(value)) continue;
+            const temp = new Chess(fen);
+            const pv = [];
+            for (const uci of parts.slice(pvIndex + 1)) {
+              let move;
+              try { move = temp.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); }
+              catch (error) { fail("Stockfish devolvió una variante inválida. Reintenta el análisis."); return; }
+              if (!move) { fail("Stockfish devolvió una variante inválida. Reintenta el análisis."); return; }
+              pv.push(move.san);
+            }
+            if (!pv.length) continue;
+            clearTimeout(analysisGuard);
+            analysisBest = parts[pvIndex + 1];
+            $("analysis-forward").disabled = false;
+            const depthIndex = parts.indexOf("depth");
+            const depth = depthIndex >= 0 ? ` · profundidad ${parts[depthIndex + 1]}` : "";
+            const whiteScore = { type: parts[scoreIndex + 1], value: side === "w" ? value : -value };
+            $("analysis-status").textContent = `Evaluación para blancas: ${formatEval(whiteScore)}${depth}`;
+            $("analysis-line").textContent = `Línea: ${pv.join(" ")}`;
+          } else if (stage === "search" && line.startsWith("bestmove")) {
+            fail("Stockfish detuvo el análisis. Puedes reintentarlo.");
+          }
+        }
+      });
+      engine.postMessage("uci");
+    } catch (error) {
+      stopAnalysis();
+      $("analysis-status").textContent = "No se pudo iniciar Stockfish: " + errorText(error);
+      $("analysis-retry").hidden = false;
+    }
+  }
+  $("open-analysis").addEventListener("click", () => {
+    if (phase !== "result" || localPending) return;
+    analysisSnapshot = { fen: chess.fen(), arrows: resultArrows, lastReply };
+    analysisMoves = [];
+    analysisIndex = 0;
+    phase = "analysis";
+    $("open-analysis").hidden = true;
+    $("next").hidden = true;
+    $("analysis-panel").hidden = false;
+    updateAnalysis();
+  });
+  $("analysis-back").addEventListener("click", () => {
+    if (phase !== "analysis" || analysisIndex === 0) return;
+    chess.undo();
+    analysisIndex--;
+    updateAnalysis();
+  });
+  $("analysis-forward").addEventListener("click", () => {
+    if (phase !== "analysis") return;
+    const uci = analysisBest;
+    const move = analysisIndex < analysisMoves.length ? analysisMoves[analysisIndex] :
+      uci ? { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] } : null;
+    if (!move) return;
+    const played = chess.move(move);
+    if (!played) {
+      $("analysis-status").textContent = "No se pudo aplicar la jugada del análisis. Reintenta el motor.";
+      $("analysis-retry").hidden = false;
+      return;
+    }
+    if (analysisIndex === analysisMoves.length) analysisMoves.push({ from: played.from, to: played.to, promotion: played.promotion, san: played.san });
+    analysisIndex++;
+    updateAnalysis();
+  });
+  $("analysis-retry").addEventListener("click", updateAnalysis);
+  $("close-analysis").addEventListener("click", () => {
+    if (phase !== "analysis") return;
+    stopAnalysis();
+    chess = new Chess(analysisSnapshot.fen);
+    resultArrows = analysisSnapshot.arrows;
+    lastReply = analysisSnapshot.lastReply;
+    selected = null;
+    phase = "result";
+    $("analysis-panel").hidden = true;
+    $("open-analysis").hidden = false;
+    $("next").hidden = false;
+    boardStatus.textContent = "Revisa las alternativas en el tablero.";
+    renderBoard();
+  });
   board.addEventListener("click", async event => {
     const square = event.target.closest(".square");
-    if (!square || phase !== "answering") return;
+    if (!square || !["answering", "analysis"].includes(phase)) return;
+    if (phase === "analysis") {
+      const coord = square.dataset.coord;
+      const piece = chess.get(coord);
+      if (!selected || (piece && piece.color === chess.turn())) {
+        if (piece && piece.color === chess.turn()) selected = coord;
+        renderBoard();
+        return;
+      }
+      const from = selected;
+      selected = null;
+      let move;
+      try { move = chess.move({ from, to: coord, promotion: "q" }); } catch (error) { move = null; }
+      if (!move) { boardStatus.textContent = "Movimiento ilegal. Prueba otra casilla."; renderBoard(); return; }
+      analysisMoves = analysisMoves.slice(0, analysisIndex);
+      analysisMoves.push({ from: move.from, to: move.to, promotion: move.promotion, san: move.san });
+      analysisIndex++;
+      updateAnalysis();
+      return;
+    }
     if (Date.now() >= deadline) { finishExercise(ChessTraining.timeout(), null, null); return; }
     const coord = square.dataset.coord;
     const piece = chess.get(coord);
@@ -739,7 +803,6 @@
     $("start").disabled = true;
     try {
       homeError.textContent = "";
-      if (syncing) await syncing;
       selectProfile();
       if (!games.length) throw new Error("Selecciona primero una base de partidas PGN.");
       if (typeof window.Chess !== "function") throw new Error("La biblioteca de ajedrez aún no está disponible.");
@@ -750,7 +813,6 @@
       if (!Number.isInteger(movesPerExercise) || movesPerExercise < 1 || movesPerExercise > 50) throw new Error("Las decisiones por ejercicio deben estar entre 1 y 50.");
       if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
       const range = getRange();
-      if (window.ajedrezDrive.isSignedIn()) await synchronize();
       session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, movesPerExercise, completed: 0 };
       $("active-user").textContent = userInput.value.trim();
       $("home").hidden = true; $("training").hidden = false;
@@ -766,9 +828,11 @@
     } else nextExercise();
   });
   $("back-home").addEventListener("click", () => {
+    stopAnalysis();
+    $("analysis-panel").hidden = true;
     stopTimer(); phase = "home"; $("training").hidden = true; $("home").hidden = false;
   });
   window.addEventListener("beforeunload", event => {
-    if (syncing || localPending) { event.preventDefault(); event.returnValue = ""; }
+    if (localPending) { event.preventDefault(); event.returnValue = ""; }
   });
 })();
