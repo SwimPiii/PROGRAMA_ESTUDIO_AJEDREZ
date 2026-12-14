@@ -1,0 +1,61 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function catalogAdmin() {
+      return request.auth != null &&
+        exists(/databases/$(database)/documents/catalog_admin/$(request.auth.uid));
+    }
+    match /catalog_admin/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow write: if false;
+    }
+    match /catalog/{document} {
+      allow read: if request.auth != null;
+      allow write: if catalogAdmin();
+    }
+    match /catalog_versions/{version} {
+      allow read: if request.auth != null;
+      allow create: if catalogAdmin();
+      match /blocks/{block} {
+        allow read: if request.auth != null;
+        allow write: if catalogAdmin() &&
+          !exists(/databases/$(database)/documents/catalog_versions/$(version));
+      }
+    }
+    function owns(userId) {
+      return request.auth != null && request.auth.uid == userId;
+    }
+    function accountPath(userId) {
+      return /databases/$(database)/documents/users/$(userId)/profiles/_account;
+    }
+    function selected(userId, profileId) {
+      return exists(accountPath(userId)) && get(accountPath(userId)).data.profileId == profileId;
+    }
+    match /users/{userId}/profiles/_account {
+      allow read: if owns(userId);
+      allow create: if owns(userId) &&
+        request.resource.data.keys().hasOnly(['profileId']) &&
+        request.resource.data.profileId is string &&
+        request.resource.data.profileId != '_account' &&
+        getAfter(/databases/$(database)/documents/users/$(userId)/profiles/$(request.resource.data.profileId)).data.status == 'ready';
+      allow update, delete: if false;
+    }
+    match /users/{userId}/profiles/{profileId} {
+      allow read: if owns(userId);
+      allow create: if owns(userId) && profileId != '_account' &&
+        !exists(accountPath(userId)) && request.resource.data.status == 'importing';
+      allow update: if owns(userId) && profileId != '_account' &&
+        (selected(userId, profileId) ||
+          (!exists(accountPath(userId)) && resource.data.status == 'importing' &&
+            request.resource.data.status == 'ready' &&
+            getAfter(accountPath(userId)).data.profileId == profileId));
+      match /generations/{generation}/{document=**} {
+        allow read: if owns(userId);
+        allow write: if owns(userId) && profileId != '_account' &&
+          (selected(userId, profileId) ||
+            (!exists(accountPath(userId)) &&
+              get(/databases/$(database)/documents/users/$(userId)/profiles/$(profileId)).data.status == 'importing'));
+      }
+    }
+  }
+}

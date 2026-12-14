@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Administrar base de ajedrez</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="catalog.js" defer></script>
+  <script src="cloud.js" defer></script>
+  <script src="catalog-admin.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <div class="card setup">
+      <h1>Base compartida</h1>
+      <p>Solo el administrador autorizado puede publicar una base. Inicia sesión en la aplicación antes de abrir esta página.</p>
+      <p>Selecciona un PGN UTF-8. La base anterior seguirá activa hasta que termine la subida. Si se interrumpe, selecciona el mismo archivo para volver a intentarlo.</p>
+      <p>El texto anterior a la primera cabecera se omite de la copia publicada; el archivo original no se modifica. Las versiones anteriores y las subidas incompletas permanecen en Firestore y consumen la cuota compartida.</p>
+      <label for="catalog-file">ARCHIVO PGN</label>
+      <input id="catalog-file" type="file" accept=".pgn,.txt">
+      <button id="catalog-upload" class="button primary wide" type="button" disabled>Publicar base</button>
+      <p id="catalog-status" role="status">Comprobando permisos…</p>
+      <a href="./">Volver a la aplicación</a>
+    </div>
+  </main>
+</body>
+</html>

@@ -1,16 +1,40 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
+const { gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
 const cp = value => ({ type: "cp", value });
 const mate = value => ({ type: "mate", value });
 
-test("rewards the best move more than similarly evaluated alternatives", () => {
+test("classifies the exact evaluation boundaries from White's perspective", () => {
+  for (const [value, expected] of [[-61, "black"], [-60, "slightBlack"], [-31, "slightBlack"],
+    [-30, "equal"], [0, "equal"], [30, "equal"], [31, "slightWhite"], [60, "slightWhite"], [61, "white"]]) {
+    assert.equal(gradePosition(cp(value), "w", expected).actual, expected);
+    assert.equal(gradePosition(cp(-value), "b", expected).actual, expected);
+    assert.equal(gradePosition(cp(value), "w", expected).delta, 2);
+  }
+  assert.equal(gradePosition(mate(3), "w", "white").delta, 2);
+  assert.equal(gradePosition(mate(3), "b", "black").delta, 2);
+  assert.equal(gradePosition(mate(-3), "b", "white").delta, 2);
+  assert.throws(() => gradePosition(mate(0), "w", "equal"), /No se puede/);
+});
+
+test("awards partial credit only for the correct side and clamps the separate score after each result", () => {
+  assert.equal(gradePosition(cp(61), "w", "slightWhite").delta, 1);
+  assert.equal(gradePosition(cp(-31), "w", "black").delta, 1);
+  assert.equal(gradePosition(cp(31), "w", "equal").delta, -1);
+  assert.equal(gradePosition(cp(0), "w", "white").delta, -1);
+  assert.equal(gradePosition(cp(-61), "w", "white").delta, -1);
+  const events = [-1, -1, 2, -1, 1].map(delta => ({ positionEvaluation: { delta } }));
+  assert.equal(positionScore([{ delta: 12 }, ...events]), 2);
+  assert.equal(positionScore([]), 0);
+});
+
+test("awards 12 points for the best move and alternatives within 0.30 pawns", () => {
   const best = cp(40);
   assert.equal(gradeMove(best, best, true).delta, 12);
-  assert.equal(gradeMove(best, cp(30), false).delta, 5);
-  assert.equal(gradeMove(best, cp(29), false).delta, 3);
-  assert.equal(gradeMove(best, cp(15), false).delta, 3);
-  assert.equal(gradeMove(best, cp(14), false).delta, 1);
+  assert.deepEqual(gradeMove(best, cp(10), false), { outcome: "correct", grade: "excellent", delta: 12, label: "Excelente" });
+  assert.equal(gradeMove(best, cp(70), false).delta, 12);
+  assert.equal(gradeMove(best, cp(71), false).delta, 5);
+  assert.equal(gradeMove(best, cp(9), false).delta, 1);
   assert.equal(gradeMove(best, cp(-10), false).delta, 1);
   assert.deepEqual(gradeMove(best, cp(-11), false), { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" });
 });

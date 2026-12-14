@@ -1,4 +1,30 @@
 (function (root) {
+  const positionLabels = {
+    equal: "Igualdad",
+    slightWhite: "Ligera ventaja blanca",
+    slightBlack: "Ligera ventaja negra",
+    white: "Ventaja blanca",
+    black: "Ventaja negra"
+  };
+  function gradePosition(score, side, choice) {
+    if (!score || !["cp", "mate"].includes(score.type) || !Number.isInteger(score.value) ||
+        (score.type === "mate" && score.value === 0) || !["w", "b"].includes(side) ||
+        !Object.prototype.hasOwnProperty.call(positionLabels, choice)) {
+      throw new Error("No se puede valorar la evaluación de la posición.");
+    }
+    const value = side === "w" ? score.value : -score.value;
+    const actual = score.type === "mate" ? (value > 0 ? "white" : "black") :
+      value > 60 ? "white" : value > 30 ? "slightWhite" :
+      value < -60 ? "black" : value < -30 ? "slightBlack" : "equal";
+    const sameSide = (["white", "slightWhite"].includes(actual) && ["white", "slightWhite"].includes(choice)) ||
+      (["black", "slightBlack"].includes(actual) && ["black", "slightBlack"].includes(choice));
+    return { choice, actual, delta: choice === actual ? 2 : sameSide ? 1 : -1,
+      score: { type: score.type, value } };
+  }
+  function positionScore(events) {
+    return events.reduce((total, event) => event.positionEvaluation
+      ? Math.max(0, total + event.positionEvaluation.delta) : total, 0);
+  }
   function gradeMove(best, played, isBest) {
     if (!best || !played || !["cp", "mate"].includes(best.type) || !["cp", "mate"].includes(played.type) ||
         !Number.isFinite(best.value) || !Number.isFinite(played.value)) {
@@ -7,6 +33,9 @@
     if (isBest) return { outcome: "correct", grade: "best", delta: 12, label: "Mejor jugada" };
     let grade = null;
     if (best.type === "cp" && played.type === "cp") {
+      if (Math.abs(best.value - played.value) <= 30) {
+        return { outcome: "correct", grade: "excellent", delta: 12, label: "Excelente" };
+      }
       const loss = Math.max(0, best.value - played.value);
       grade = loss <= 10 ? "excellent" : loss <= 25 ? "good" :
         loss <= 50 || (played.value >= 200 && loss <= 150) ? "acceptable" : null;
@@ -76,7 +105,7 @@
     }
     return summary;
   }
-  const api = { gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
+  const api = { positionLabels, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

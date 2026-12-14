@@ -9,6 +9,26 @@ const failed = fen => ({ fen, outcome: "incorrect", pgn: "1. e4 e5 *" });
 const alwaysReview = () => 0;
 const fillers = count => Array.from({ length: count }, filler);
 
+test("detects the forced move from the reported position without rejecting normal positions", async () => {
+  const { Chess } = await import("../chess.min.js");
+  const forced = new Chess("3r2k1/1pp1qpPp/p5p1/8/5P2/2N2B2/PP3P1P/R1B1rK1R w - - 0 1");
+  assert.equal(review.onlyPlayableMove(forced).san, "Kg2");
+  assert.equal(review.onlyPlayableMove(new Chess()), null);
+  assert.equal(review.onlyPlayableMove(new Chess("7k/6Q1/6K1/8/8/8/8/8 b - - 0 1")), null);
+});
+
+test("treats a single promotion destination as one playable move", async () => {
+  const { Chess } = await import("../chess.min.js");
+  const board = { moves: () => [
+    { from: "a7", to: "a8", promotion: "q" },
+    { from: "a7", to: "a8", promotion: "r" },
+    { from: "a7", to: "a8", promotion: "b" },
+    { from: "a7", to: "a8", promotion: "n" }
+  ] };
+  assert.equal(review.onlyPlayableMove(board).promotion, "q");
+  assert.equal(review.onlyPlayableMove(new Chess()), null);
+});
+
 test("chooses positions for the requested side and move interval, including black-to-move starts", () => {
   const history = [{ color: "b" }, { color: "w" }, { color: "b" }, { color: "w" }];
   const finalFen = "8/8/8/8/8/8/8/8 b - - 0 44";

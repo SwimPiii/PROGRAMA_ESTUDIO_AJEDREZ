@@ -1,6 +1,5 @@
 (() => {
   const $ = id => document.getElementById(id);
-  const userInput = $("username");
   const dbStatus = $("db-status");
   const syncStatus = $("sync-status");
   const boardStatus = $("board-status");
@@ -11,11 +10,10 @@
   const candidateAnalysisMs = 15000;
   const moveAnalysisMs = 10000;
   const maxPositionAttempts = 8;
-  const maxAutomaticRecaptures = 16;
-  let games = [];
+  const maxAutomaticMoves = 16;
   let chess;
   let profile = null;
-  let profileKey = "";
+  let profileName = "";
   let session = null;
   let currentPosition = null;
   let pendingContinuation = null;
@@ -34,21 +32,32 @@
   let analysisIndex = 0;
   let analysisBest = null;
   let analysisSnapshot = null;
-  let handleDB;
-  let rememberedHandle = null;
   let localPending = false;
   let resetting = false;
-  let fileSelectionVersion = 0;
+  let cloudUid = null;
+  let cloudId = null;
+  let cloudInfo = null;
+  let cloudPending = null;
+  let cloudBusy = false;
+  let catalog = null;
+  let catalogGames = [];
+  let catalogBlockIndex = -1;
   new MutationObserver(() => { $("training-sync").textContent = syncStatus.textContent; }).observe(syncStatus, { childList: true, characterData: true, subtree: true });
   $("training-sync").textContent = syncStatus.textContent;
 
-  function userKey(name) { return name.trim().normalize("NFKC").toLocaleLowerCase("es"); }
   function errorText(error) {
     return error && (error.result?.error?.message || error.message) || String(error);
   }
   function validProfile(data, key) {
     if (!data || data.version !== 1 || data.userKey !== key || !Array.isArray(data.events) ||
-        data.events.some(e => !e || typeof e.id !== "string" || typeof e.date !== "string" || Number.isNaN(Date.parse(e.date)) || !Number.isInteger(e.delta))) {
+        data.events.some(e => !e || typeof e.id !== "string" || typeof e.date !== "string" || Number.isNaN(Date.parse(e.date)) || !Number.isInteger(e.delta) ||
+          (e.positionEvaluation !== undefined && (!e.positionEvaluation ||
+            !Object.prototype.hasOwnProperty.call(ChessTraining.positionLabels, e.positionEvaluation.choice) ||
+            !Object.prototype.hasOwnProperty.call(ChessTraining.positionLabels, e.positionEvaluation.actual) ||
+            ![-1, 1, 2].includes(e.positionEvaluation.delta) ||
+            !e.positionEvaluation.score || !["cp", "mate"].includes(e.positionEvaluation.score.type) ||
+            !Number.isInteger(e.positionEvaluation.score.value) ||
+            (e.positionEvaluation.score.type === "mate" && e.positionEvaluation.score.value === 0))))) {
       throw new Error("El historial guardado no tiene un formato válido; no se ha sobrescrito.");
     }
     if (data.sessions === undefined) data.sessions = [];
@@ -74,17 +83,68 @@
     return raw ? ChessTraining.pruneHistory(validProfile(JSON.parse(raw), key)) : { version: 1, userKey: key, events: [], sessions: [], resetAt: null };
   }
   function score(data) { return 1000 + data.events.reduce((sum, event) => sum + event.delta, 0); }
-  function writeLocal(data) { localStorage.setItem(storagePrefix + data.userKey, JSON.stringify(data)); }
+  function cloudKey(uid, id) { return `cloud:${uid}:${id}`; }
+  function draftKey(uid, id) { return `ajedrez.cloud.draft.${uid}.${id}`; }
+  function writeCloudDraft() {
+    localStorage.setItem(draftKey(cloudUid, cloudId), JSON.stringify({
+      info: cloudInfo, pending: cloudPending
+    }));
+  }
+  function setCloudBusy(busy) {
+    cloudBusy = busy;
+    for (const id of ["cloud-sign-in", "cloud-sign-out", "cloud-create", "cloud-import", "cloud-profiles", "cloud-select", "cloud-retry"]) {
+      $(id).disabled = busy;
+    }
+    if (busy) $("start").disabled = true;
+    else $("start").disabled = resetting || localPending || !cloudUid || !cloudId || !profile;
+    updateProfileSummary();
+  }
+  async function syncCloudPending() {
+    if (!cloudPending) return;
+    setCloudBusy(true);
+    try {
+      writeCloudDraft();
+      const saved = cloudPending.kind === "decision"
+        ? await ChessCloud.saveDecision(cloudUid, cloudId, cloudInfo, cloudPending.event, cloudPending.summary)
+        : await ChessCloud.reset(cloudUid, cloudId, cloudInfo, cloudPending.resetAt, cloudPending.operationId);
+      localStorage.removeItem(draftKey(cloudUid, cloudId));
+      cloudInfo = saved;
+      cloudPending = null;
+      localPending = false;
+      $("cloud-retry").hidden = true;
+      $("retry-save").hidden = true;
+      $("next").disabled = false;
+      $("open-analysis").disabled = false;
+      syncStatus.textContent = "";
+      $("cloud-status").textContent = "";
+      updateProfileSummary();
+      setBusy(false);
+    } finally {
+      setCloudBusy(false);
+    }
+  }
+  function cloudSaveError(error) {
+    localPending = true;
+    $("cloud-retry").hidden = false;
+    $("retry-save").hidden = false;
+    $("next").disabled = true;
+    $("open-analysis").disabled = true;
+    syncStatus.textContent = "No se ha sincronizado el progreso: " + errorText(error) + ". Reintenta antes de continuar.";
+    $("cloud-status").textContent = syncStatus.textContent;
+    setBusy(false);
+  }
   function updateProfileSummary() {
-    $("reset-profile").disabled = resetting || !userInput.value.trim();
-    if (!profile || profileKey !== userKey(userInput.value)) {
+    $("training-setup").hidden = !cloudUid || !cloudId || !profile;
+    $("reset-profile").disabled = resetting || localPending || cloudBusy || !cloudUid || !cloudId || !profile;
+    if (!profile || !cloudUid || !cloudId) {
       $("profile-summary").textContent = "";
       $("history").hidden = true;
       $("session-history").hidden = true;
       return;
     }
     $("score").textContent = score(profile);
-    $("profile-summary").textContent = `${score(profile)} puntos · ${countLabel(profile.events.length, "decisión guardada", "decisiones guardadas")}`;
+    $("position-score").textContent = ChessTraining.positionScore(profile.events);
+    $("profile-summary").textContent = `${score(profile)} puntos de jugadas · ${ChessTraining.positionScore(profile.events)} puntos de evaluación · ${countLabel(profile.events.length, "decisión guardada", "decisiones guardadas")}`;
     const days = new Map();
     for (const event of profile.events) {
       const day = new Date(event.date).toLocaleDateString("es-ES");
@@ -145,141 +205,222 @@
     element("text", { x: 345, y: 145, "text-anchor": "end" }, "Más reciente");
   }
   function selectProfile() {
-    const name = userInput.value.trim();
-    if (!name) throw new Error("Escribe un usuario para continuar.");
-    profileKey = userKey(name);
-    profile = readLocal(profileKey);
+    if (!cloudUid) throw new Error("Inicia sesión con tu cuenta autorizada para entrenar.");
+    if (!cloudId || !profile) throw new Error("Completa la configuración de tu perfil en la nube.");
+    if (localPending || cloudBusy) throw new Error("Sincroniza el progreso pendiente antes de continuar.");
     updateProfileSummary();
   }
-  userInput.addEventListener("change", () => {
-    try { selectProfile(); homeError.textContent = ""; }
-    catch (error) { profile = null; updateProfileSummary(); homeError.textContent = errorText(error); }
-  });
-  userInput.addEventListener("input", updateProfileSummary);
-  $("reset-profile").addEventListener("click", () => {
-    const name = userInput.value.trim();
-    if (!name || !window.confirm(`¿Reiniciar las estadísticas de «${name}» en este navegador?\n\nSe borrarán su puntuación, historial y posiciones pendientes de repaso. Volverá a 1000 puntos. Esta acción no se puede deshacer.`)) return;
+  $("reset-profile").addEventListener("click", async () => {
+    if (!profileName || !window.confirm(`¿Reiniciar las estadísticas de «${profileName}» en Firebase?\n\nSe reiniciarán sus puntuaciones, historial y posiciones pendientes de repaso. Volverá a 1000 puntos de jugadas y 0 de evaluación.\n\nEl historial anterior dejará de mostrarse, pero permanecerá almacenado en Firebase.`)) return;
     resetting = true;
     $("reset-profile").disabled = true;
     $("start").disabled = true;
-    userInput.disabled = true;
     try {
       homeError.textContent = "";
       selectProfile();
       const updated = ChessTraining.resetProfile(profile, Date.now());
-      writeLocal(updated);
       profile = updated;
-      updateProfileSummary();
-      syncStatus.textContent = "Estadísticas reiniciadas en este navegador.";
+      cloudPending = { kind: "reset", resetAt: updated.resetAt, operationId: crypto.randomUUID() };
+      localPending = true;
+      try { await syncCloudPending(); }
+      catch (error) { cloudSaveError(error); }
     } catch (error) {
       homeError.textContent = "No se han reiniciado las estadísticas: " + errorText(error);
     } finally {
       resetting = false;
-      userInput.disabled = false;
-      $("reset-profile").disabled = !name;
-      $("start").disabled = false;
+      $("start").disabled = localPending || !cloudUid || !cloudId || !profile;
+      updateProfileSummary();
     }
   });
 
-  function openHandleDB() {
-    if (handleDB) return handleDB;
-    handleDB = new Promise((resolve, reject) => {
-      const request = indexedDB.open("ajedrez-archivos", 1);
-      request.onupgradeneeded = () => request.result.createObjectStore("files");
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-    });
-    return handleDB;
-  }
-  async function handleStore(mode, value) {
-    const db = await openHandleDB();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction("files", mode);
-      const store = tx.objectStore("files");
-      const request = mode === "readonly" ? store.get("pgn") : store.put(value, "pgn");
-      let result;
-      request.onsuccess = () => { result = request.result; };
-      tx.oncomplete = () => resolve(result);
-      tx.onerror = () => reject(tx.error);
-      tx.onabort = () => reject(tx.error || new Error("No se pudo guardar la referencia al archivo."));
-    });
-  }
-  async function loadFile(file, expectedVersion = fileSelectionVersion) {
-    dbStatus.textContent = `Leyendo ${file.name}…`;
-    const text = await file.text();
-    if (expectedVersion !== fileSelectionVersion) return false;
-    const parsed = text.replace(/^\uFEFF/, "").trim().split(/\r?\n\s*\r?\n(?=\s*\[[A-Za-z0-9_]+\s+")/).filter(part => part.trim());
-    if (!parsed.length) throw new Error("El archivo PGN está vacío.");
-    games = parsed;
-    localStorage.setItem("ajedrez.lastFile", file.name);
-    dbStatus.textContent = `${file.name} (archivo local) · ${games.length} partida${games.length === 1 ? "" : "s"} cargada${games.length === 1 ? "" : "s"}.`;
-    return true;
-  }
-  async function rememberFile(file) {
-    const id = crypto.randomUUID();
-    localStorage.setItem("ajedrez.fileCacheId", id);
-    await handleStore("readwrite", { id, file });
-  }
-  $("btn-db").addEventListener("click", async () => {
-    try {
-      if (window.showOpenFilePicker) {
-        if (rememberedHandle) {
-          const handle = rememberedHandle;
-          rememberedHandle = null;
-          $("btn-db").textContent = "Elegir PGN";
-          if (await handle.requestPermission({ mode: "read" }) === "granted") {
-            fileSelectionVersion++;
-            const selectionVersion = fileSelectionVersion;
-            await loadFile(await handle.getFile(), selectionVersion);
-            return;
-          }
-          dbStatus.textContent = "Permiso denegado. Elige el archivo PGN de nuevo.";
-          return;
-        }
-        const handles = await window.showOpenFilePicker({ types: [{ description: "Partidas PGN", accept: { "application/x-chess-pgn": [".pgn"], "text/plain": [".txt"] } }], multiple: false });
-        const handle = handles[0];
-        fileSelectionVersion++;
-        const selectionVersion = fileSelectionVersion;
-        if (!await loadFile(await handle.getFile(), selectionVersion)) return;
-        try { await rememberFile(handle); }
-        catch (error) { dbStatus.textContent += " No se pudo recordar el archivo: " + errorText(error); }
-      } else $("db-file").click();
-    } catch (error) {
-      if (error.name !== "AbortError") dbStatus.textContent = "No se pudo cargar el archivo: " + errorText(error);
+  function populateLocalImports() {
+    const select = $("cloud-import-profile");
+    const entries = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.startsWith(storagePrefix) && !key.slice(storagePrefix.length).startsWith("cloud:")) entries.push(key.slice(storagePrefix.length));
     }
-  });
-  $("db-file").addEventListener("change", async event => {
-    const file = event.target.files[0];
-    if (!file) return;
-    fileSelectionVersion++;
-    const selectionVersion = fileSelectionVersion;
-    try {
-      if (!await loadFile(file, selectionVersion)) return;
-      try { await rememberFile(file); }
-      catch (error) { dbStatus.textContent += " No se pudo guardar una copia local: " + errorText(error); }
+    entries.sort((a, b) => a.localeCompare(b, "es"));
+    select.replaceChildren(new Option("Selecciona un perfil local", ""));
+    entries.forEach(key => select.add(new Option(key, key)));
+    $("cloud-import-section").hidden = !entries.length;
+  }
+  function showLegacyProfiles(entries) {
+    const select = $("cloud-profiles");
+    select.replaceChildren(new Option("Selecciona un perfil", ""));
+    entries.forEach(item => select.add(new Option(`${item.name} · ${item.id.slice(0, 6)}`, item.id)));
+    $("cloud-choose").hidden = false;
+  }
+  async function selectCloudProfile(id) {
+    if (localPending) throw new Error("Sincroniza primero el progreso pendiente.");
+    if (!id) {
+      cloudId = null;
+      cloudInfo = null;
+      profile = null;
+      profileName = "";
+      updateProfileSummary();
+      return;
     }
-    catch (error) { dbStatus.textContent = "No se pudo cargar el archivo: " + errorText(error); }
-    event.target.value = "";
-  });
-  async function restoreFile() {
-    const selectionVersion = fileSelectionVersion;
-    const last = localStorage.getItem("ajedrez.lastFile");
-    if (last) dbStatus.textContent = `Último archivo: ${last}. Selecciónalo de nuevo si es necesario.`;
-    try {
-      let saved = await handleStore("readonly");
-      if (saved && saved.id && saved.file) {
-        if (saved.id !== localStorage.getItem("ajedrez.fileCacheId")) return;
-        saved = saved.file;
-      } else if (saved && last && saved.name !== last) return;
-      if (saved instanceof File) await loadFile(saved, selectionVersion);
-      else if (saved && await saved.queryPermission({ mode: "read" }) === "granted") await loadFile(await saved.getFile(), selectionVersion);
-      else if (saved && window.showOpenFilePicker && selectionVersion === fileSelectionVersion) {
-        rememberedHandle = saved;
-        $("btn-db").textContent = "Recuperar PGN";
+    const loaded = await ChessCloud.load(cloudUid, id);
+    const key = cloudKey(cloudUid, id);
+    const draftRaw = localStorage.getItem(draftKey(cloudUid, id));
+    let restored = null;
+    if (draftRaw) {
+      restored = JSON.parse(draftRaw);
+      if (!restored || !restored.pending || !restored.info ||
+          !["decision", "reset"].includes(restored.pending.kind) ||
+          !Number.isInteger(restored.info.revision) || !restored.info.generation) {
+        throw new Error("La copia local pendiente tiene un formato inválido; no se ha sobrescrito.");
       }
-    } catch (error) { dbStatus.textContent = "No se pudo recuperar el último archivo: " + errorText(error); }
+      const operationId = restored.pending.kind === "decision" ? restored.pending.event?.id : restored.pending.operationId;
+      const alreadySaved = loaded.info.lastOperation === operationId &&
+        loaded.info.revision === restored.info.revision + 1;
+      if (!alreadySaved && (loaded.info.revision !== restored.info.revision ||
+          loaded.info.generation !== restored.info.generation)) {
+        throw new Error("El perfil cambió en otro dispositivo. El progreso pendiente sigue guardado en este navegador y no se ha sobrescrito la nube.");
+      }
+      if (!alreadySaved && restored.pending.kind === "decision") {
+        loaded.events.push(restored.pending.event);
+        if (restored.pending.summary) loaded.sessions.push(restored.pending.summary);
+      } else if (!alreadySaved && restored.pending.kind === "reset") {
+        loaded.events = [];
+        loaded.sessions = [];
+        loaded.info.resetAt = restored.pending.resetAt;
+      }
+    }
+    cloudId = id;
+    cloudInfo = restored ? restored.info : loaded.info;
+    cloudPending = restored ? restored.pending : null;
+    profile = ChessTraining.pruneHistory(validProfile({
+      version: 1, userKey: key, events: loaded.events, sessions: loaded.sessions, resetAt: loaded.info.resetAt || null
+    }, key));
+    profileName = loaded.info.name;
+    $("cloud-profile-name").textContent = `Tu perfil: ${loaded.info.name}`;
+    $("cloud-setup").hidden = true;
+    $("cloud-choose").hidden = true;
+    localPending = !!cloudPending;
+    $("cloud-retry").hidden = !localPending;
+    $("retry-save").hidden = !localPending;
+    syncStatus.textContent = localPending
+      ? "Hay progreso pendiente. Reintenta la sincronización antes de continuar."
+      : "";
+    $("cloud-status").textContent = syncStatus.textContent;
+    updateProfileSummary();
   }
-  restoreFile();
+  async function enterCloudAccount(uid) {
+    cloudUid = uid;
+    cloudId = null;
+    cloudInfo = null;
+    profile = null;
+    profileName = "";
+    $("cloud-profile-name").textContent = "";
+    $("cloud-setup").hidden = true;
+    $("cloud-choose").hidden = true;
+    dbStatus.textContent = "La base compartida se cargará al comenzar el entrenamiento.";
+    $("cloud-login").hidden = true;
+    $("cloud-account").hidden = false;
+    $("cloud-panel").open = true;
+    const assigned = await ChessCloud.accountProfile(uid);
+    if (assigned) {
+      await selectCloudProfile(assigned);
+    } else {
+      const entries = await ChessCloud.list(uid);
+      if (entries.length === 1) {
+        await ChessCloud.bindProfile(uid, entries[0].id);
+        await selectCloudProfile(entries[0].id);
+      } else if (entries.length > 1) {
+        showLegacyProfiles(entries);
+        $("cloud-status").textContent = "Elige una sola vez el perfil que utilizará esta cuenta.";
+        syncStatus.textContent = "Elige tu perfil anterior para continuar.";
+      } else {
+        populateLocalImports();
+        $("cloud-setup").hidden = false;
+        $("cloud-status").textContent = "Escribe tu nombre para crear tu perfil.";
+        syncStatus.textContent = "Configura tu perfil para guardar el progreso.";
+      }
+    }
+    updateProfileSummary();
+  }
+  $("cloud-sign-in").addEventListener("click", async () => {
+    setCloudBusy(true);
+    try {
+      const uid = await ChessCloud.signIn($("cloud-email").value.trim(), $("cloud-password").value);
+      await enterCloudAccount(uid);
+    } catch (error) {
+      $("cloud-status").textContent = "No se pudo iniciar la sesión o cargar los perfiles: " + errorText(error);
+    } finally {
+      $("cloud-password").value = "";
+      setCloudBusy(false);
+    }
+  });
+  $("cloud-select").addEventListener("click", async () => {
+    const id = $("cloud-profiles").value;
+    if (!id) {
+      $("cloud-status").textContent = "Selecciona el perfil anterior que quieres utilizar.";
+      return;
+    }
+    if (!window.confirm("Este será el único perfil de esta cuenta. Los demás perfiles anteriores no se borrarán, pero no se podrán seleccionar desde la aplicación. ¿Continuar?")) return;
+    setCloudBusy(true);
+    try {
+      await ChessCloud.bindProfile(cloudUid, id);
+      await selectCloudProfile(id);
+    }
+    catch (error) {
+      $("cloud-status").textContent = "No se pudo cargar el perfil: " + errorText(error);
+    } finally { setCloudBusy(false); }
+  });
+  async function createCloudProfile(name, data) {
+    if (localPending) throw new Error("Sincroniza primero el progreso pendiente.");
+    if (!name.trim()) throw new Error("Escribe un nombre para el perfil.");
+    const id = await ChessCloud.create(cloudUid, name.trim(), data);
+    await selectCloudProfile(id);
+  }
+  $("cloud-create").addEventListener("click", async () => {
+    setCloudBusy(true);
+    try {
+      await createCloudProfile($("cloud-new-name").value, { events: [], sessions: [], resetAt: null });
+      $("cloud-new-name").value = "";
+    } catch (error) { $("cloud-status").textContent = "No se pudo crear el perfil: " + errorText(error); }
+    finally { setCloudBusy(false); }
+  });
+  $("cloud-import").addEventListener("click", async () => {
+    setCloudBusy(true);
+    try {
+      const key = $("cloud-import-profile").value;
+      if (!key) throw new Error("Selecciona el perfil local que quieres importar.");
+      await createCloudProfile(key, readLocal(key));
+      $("cloud-status").textContent = "Perfil importado como copia independiente; el original local se conserva.";
+    } catch (error) { $("cloud-status").textContent = "No se pudo importar el perfil: " + errorText(error) + ". El original local se conserva."; }
+    finally { setCloudBusy(false); }
+  });
+  $("cloud-retry").addEventListener("click", async () => {
+    try { await syncCloudPending(); }
+    catch (error) { cloudSaveError(error); }
+  });
+  $("cloud-sign-out").addEventListener("click", async () => {
+    if (localPending) {
+      $("cloud-status").textContent = "Sincroniza primero el progreso pendiente.";
+      return;
+    }
+    setCloudBusy(true);
+    try {
+      await ChessCloud.signOut();
+      cloudUid = null;
+      cloudId = null;
+      cloudInfo = null;
+      profile = null;
+      profileName = "";
+      catalog = null;
+      catalogGames = [];
+      dbStatus.textContent = "Inicia sesión para usar la base compartida.";
+      $("cloud-account").hidden = true;
+      $("cloud-login").hidden = false;
+      $("cloud-status").textContent = "Inicia sesión para continuar.";
+      syncStatus.textContent = "Inicia sesión para guardar tu progreso en Firebase.";
+      updateProfileSummary();
+    } catch (error) { $("cloud-status").textContent = "No se pudo cerrar la sesión: " + errorText(error); }
+    finally { setCloudBusy(false); }
+  });
 
   function renderBoard() {
     if (!chess) return;
@@ -374,17 +515,23 @@
     if (finished) session.completed++;
     const { outcome, delta, grade } = result;
     const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: finished, fen: currentPosition.fen, seen: currentPosition.seen, captureSquare: currentPosition.captureSquare };
+    if (finished) event.positionEvaluation = currentPosition.positionEvaluation;
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
+    let summary = null;
     if (finished && session.completed === session.total) {
-      const summary = ChessTraining.summarizeSession(session, profile.events, score(profile), event.date);
+      summary = ChessTraining.summarizeSession(session, profile.events, score(profile), event.date);
       profile.sessions.push(summary);
       showSessionResult(summary);
     }
-    try { writeLocal(profile); }
-    catch (error) { localPending = true; syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error) + ". Reintenta el guardado antes de continuar."; }
+    let readyForCloud = false;
+    cloudPending = { kind: "decision", event, summary };
+    localPending = true;
+    try {
+      writeCloudDraft();
+      readyForCloud = true;
+    } catch (error) { cloudSaveError(error); }
     updateProfileSummary();
-    if (!localPending) syncStatus.textContent = "Progreso guardado solo en este navegador.";
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
     $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el lado que juega.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
@@ -393,6 +540,15 @@
     const rows = solutions.map((move, i) => resultLine(["Mejor opción", "Segunda opción", "Tercera opción"][i], `${move.san} · ${formatEval(move.score)}`, colors[i]));
     rows.push(resultLine(played ? `Tu jugada · ${played.san}` : "Tu jugada · sin respuesta", formatEval(evaluation), "#d8dfe0"));
     $("result-lines").replaceChildren(...rows);
+    if (finished) {
+      const position = currentPosition.positionEvaluation;
+      const heading = document.createElement("strong");
+      heading.textContent = `Evaluación ${position.delta === 2 ? "correcta" : position.delta === 1 ? "parcialmente correcta" : "incorrecta"} · ${signed(position.delta)} ${position.delta === 2 ? "puntos" : "punto"}`;
+      const detail = document.createElement("span");
+      detail.textContent = `Tu respuesta: ${ChessTraining.positionLabels[position.choice]}. Stockfish: ${ChessTraining.positionLabels[position.actual]} (${formatEval(position.score)} para blancas). La puntuación mínima es 0.`;
+      $("position-result").replaceChildren(heading, detail);
+      $("position-result").hidden = false;
+    }
     $("next").textContent = session.completed >= session.total ? "Finalizar entrenamiento →" : "Siguiente ejercicio →";
     $("next").hidden = !finished;
     $("next").disabled = localPending;
@@ -402,7 +558,11 @@
     setBusy(false);
     renderBoard();
     pendingContinuation = continuation ? { ...continuation, feedback: `${result.label} (${played.san}) · ${signed(delta)} puntos.` } : null;
-    if (continuation && !localPending) continueSequence();
+    if (readyForCloud) {
+      syncCloudPending().then(() => {
+        if (pendingContinuation) continueSequence();
+      }).catch(cloudSaveError);
+    }
   }
   function showSessionResult(summary) {
     const box = $("session-result");
@@ -414,17 +574,11 @@
     box.replaceChildren(title, accuracy, count, failures, points);
     box.hidden = false;
   }
-  $("retry-save").addEventListener("click", () => {
+  $("retry-save").addEventListener("click", async () => {
     try {
-      writeLocal(profile);
-      localPending = false;
-      $("retry-save").hidden = true;
-      $("next").disabled = false;
-      $("open-analysis").disabled = false;
-      setBusy(false);
-      syncStatus.textContent = "Progreso guardado solo en este navegador.";
+      await syncCloudPending();
       if (pendingContinuation) continueSequence();
-    } catch (error) { syncStatus.textContent = "No se ha podido guardar el progreso local: " + errorText(error); }
+    } catch (error) { cloudSaveError(error); }
   });
 
   async function analyze(fen, count, milliseconds) {
@@ -498,31 +652,43 @@
       tried.add(`review:${review.id}`);
       return { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare };
     }
-    const offset = Math.floor(Math.random() * games.length);
-    for (let i = 0; i < games.length; i++) {
-      const gameIndex = (offset + i) % games.length;
-      const raw = games[gameIndex];
+    const sourceGames = catalogGames;
+    const sourceKey = `cloud:${catalogBlockIndex}`;
+    const offset = Math.floor(Math.random() * sourceGames.length);
+    for (let i = 0; i < sourceGames.length; i++) {
+      const gameIndex = (offset + i) % sourceGames.length;
+      const raw = sourceGames[gameIndex];
       const candidate = new Chess();
       let loaded;
       try { loaded = candidate.load_pgn(raw, { sloppy: true }); } catch (error) { continue; }
       if (!loaded) continue;
       const history = candidate.history({ verbose: true });
       const plies = ChessReview.matchingPlies(history, candidate.fen(), session.side, start, end)
-        .filter(ply => !tried.has(`${gameIndex}:${ply}`));
+        .filter(ply => !tried.has(`${sourceKey}:${gameIndex}:${ply}`));
       if (!plies.length) continue;
       const ply = plies[Math.floor(Math.random() * plies.length)];
-      tried.add(`${gameIndex}:${ply}`);
+      tried.add(`${sourceKey}:${gameIndex}:${ply}`);
       for (let j = history.length; j > ply; j--) candidate.undo();
       if (candidate.game_over()) continue;
       return { candidate, raw, captureSquare: ChessReview.captureSquare(history[ply - 1]) };
     }
     return null;
   }
+  async function loadCatalogBlock() {
+    const index = ChessCatalog.chooseBlock(catalog.counts);
+    const text = await ChessCloud.catalogBlock(cloudUid, catalog.version, index);
+    const parsed = ChessCatalog.gamesIn(text);
+    if (parsed.length !== catalog.counts[index]) throw new Error("Un bloque de la base compartida está incompleto.");
+    catalogGames = parsed;
+    catalogBlockIndex = index;
+  }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
     pendingContinuation = null;
     $("open-analysis").hidden = true;
     $("next").hidden = true; $("result-lines").replaceChildren();
+    $("position-choices").hidden = true;
+    $("position-result").hidden = true;
     $("session-result").hidden = true;
     $("result-title").textContent = "Preparando posición";
     $("result-description").textContent = "Stockfish está buscando las mejores opciones. El reloj comienza después.";
@@ -532,9 +698,19 @@
     try {
       const tried = new Set();
       let position = null;
+      boardStatus.textContent = "Cargando partidas de la base compartida…";
+      await loadCatalogBlock();
       for (let attempt = 0; attempt < maxPositionAttempts; attempt++) {
         position = pickPosition(tried);
-        if (!position) break;
+        if (!position) {
+          await loadCatalogBlock();
+          continue;
+        }
+        if (ChessReview.onlyPlayableMove(position.candidate)) {
+          position = null;
+          boardStatus.textContent = `Buscando otra posición: descartada una jugada obligada (${attempt + 1}/${maxPositionAttempts}).`;
+          continue;
+        }
         const found = await analyze(position.candidate.fen(), 3, candidateAnalysisMs);
         if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) {
           solutions = found;
@@ -543,7 +719,7 @@
         position = null;
         boardStatus.textContent = `Buscando otra posición: descartada una recaptura inmediata (${attempt + 1}/${maxPositionAttempts}).`;
       }
-      if (!position) throw new Error("No se encontró una posición válida sin recaptura inmediata entre las posiciones probadas. Amplía el intervalo o usa otra base y vuelve a intentarlo.");
+      if (!position) throw new Error("No se encontró una posición válida sin jugada obligada ni recaptura inmediata entre las posiciones probadas. Amplía el intervalo y vuelve a intentarlo.");
       chess = position.candidate;
       currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
       $("seen-before").hidden = !currentPosition.seen;
@@ -551,18 +727,30 @@
       $("black-bottom").checked = chess.turn() === "b";
       updateExerciseLabel();
       renderBoard();
-      phase = "answering";
+      phase = "position-evaluation";
       remaining = session.seconds;
-      $("result-title").textContent = "Tu turno";
-      $("result-description").textContent = "Selecciona la pieza y después su casilla de destino.";
+      showTime(remaining);
+      $("result-title").textContent = "Evalúa la posición";
+      $("result-description").textContent = "Elige la valoración para las blancas. Tienes todo el tiempo que necesites; el reloj empezará al responder.";
+      $("position-choices").hidden = false;
       boardStatus.textContent = `Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
-      startTimer();
     } catch (error) {
       phase = "error";
       $("result-title").textContent = "No se pudo preparar";
       $("result-description").textContent = errorText(error);
       boardStatus.textContent = "Vuelve a inicio para comprobar la base de datos o reintentar.";
     } finally { setBusy(false); }
+  }
+  for (const choice of Object.keys(ChessTraining.positionLabels)) {
+    $(`position-${choice}`).addEventListener("click", () => {
+      if (phase !== "position-evaluation") return;
+      currentPosition.positionEvaluation = ChessTraining.gradePosition(solutions[0].score, chess.turn(), choice);
+      $("position-choices").hidden = true;
+      phase = "answering";
+      $("result-title").textContent = "Tu turno";
+      $("result-description").textContent = "Selecciona la pieza y después su casilla de destino. Verás el resultado de tu evaluación al terminar el ejercicio.";
+      startTimer();
+    });
   }
   function updateExerciseLabel() {
     $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total} · Decisión ${currentPosition.decision} de ${session.movesPerExercise}`;
@@ -575,7 +763,7 @@
       for (const move of moves) chess.move({ from: move.from, to: move.to, promotion: move.promotion });
       const reply = moves[moves.length - 1];
       pendingContinuation = null;
-      lastReply = { from: reply.from, to: reply.to, san: reply.san, feedback: feedback + (automatic.length ? ` Recaptura${automatic.length === 1 ? "" : "s"} automática${automatic.length === 1 ? "" : "s"}: ${automatic.join(", ")} (sin puntuar).` : "") };
+      lastReply = { from: reply.from, to: reply.to, san: reply.san, feedback: feedback + (automatic.length ? ` Jugada${automatic.length === 1 ? "" : "s"} automática${automatic.length === 1 ? "" : "s"}: ${automatic.join(", ")} (sin puntuar).` : "") };
       currentPosition.decision++;
       currentPosition.fen = chess.fen();
       currentPosition.captureSquare = ChessReview.captureSquare(reply);
@@ -620,10 +808,21 @@
     try {
       apply({ from: move.from, to: move.to, promotion: move.promotion });
       while (true) {
-        boardStatus.textContent = automatic.length ? "Resolviendo recapturas automáticas y analizando la continuación…" : "¡Correcto! Stockfish está preparando la respuesta del rival…";
+        boardStatus.textContent = automatic.length ? "Resolviendo jugadas automáticas y analizando la continuación…" : "¡Correcto! Stockfish está preparando la respuesta del rival…";
         const reply = applyEngineMove((await analyze(chess.fen(), 1, candidateAnalysisMs))[0]);
         if (chess.game_over()) {
           return { terminalReason: chess.in_checkmate() ? "La respuesta del rival terminó la partida en jaque mate." : "La respuesta del rival terminó la partida en tablas." };
+        }
+        const forced = ChessReview.onlyPlayableMove(chess);
+        if (forced) {
+          automatic.push(apply({ from: forced.from, to: forced.to, promotion: forced.promotion }).san);
+          if (chess.game_over()) {
+            return { terminalReason: chess.in_checkmate() ? "Una jugada automática terminó la partida en jaque mate." : "Una jugada automática terminó la partida en tablas." };
+          }
+          if (automatic.length >= maxAutomaticMoves) {
+            return { terminalReason: "La secuencia terminó tras varias jugadas automáticas." };
+          }
+          continue;
         }
         const preparedSolutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
         if (!ChessReview.isImmediateRecapture(ChessReview.captureSquare(reply), preparedSolutions[0].uci)) {
@@ -631,10 +830,10 @@
         }
         automatic.push(applyEngineMove(preparedSolutions[0]).san);
         if (chess.game_over()) {
-          return { terminalReason: chess.in_checkmate() ? "Una recaptura automática terminó la partida en jaque mate." : "Una recaptura automática terminó la partida en tablas." };
+          return { terminalReason: chess.in_checkmate() ? "Una jugada automática terminó la partida en jaque mate." : "Una jugada automática terminó la partida en tablas." };
         }
-        if (automatic.length >= maxAutomaticRecaptures) {
-          return { terminalReason: "La secuencia terminó tras varias recapturas automáticas." };
+        if (automatic.length >= maxAutomaticMoves) {
+          return { terminalReason: "La secuencia terminó tras varias jugadas automáticas." };
         }
       }
     } finally {
@@ -852,7 +1051,9 @@
     try {
       homeError.textContent = "";
       selectProfile();
-      if (!games.length) throw new Error("Selecciona primero una base de partidas PGN.");
+      dbStatus.textContent = "Comprobando la base compartida…";
+      catalog = await ChessCloud.catalogInfo(cloudUid);
+      dbStatus.textContent = `Base compartida · ${catalog.counts.reduce((sum, count) => sum + count, 0)} partidas.`;
       if (typeof window.Chess !== "function") throw new Error("La biblioteca de ajedrez aún no está disponible.");
       const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value), movesPerExercise = Number($("moves-per-exercise").value);
       const side = $("side").value;
@@ -862,12 +1063,12 @@
       if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
       const range = getRange();
       session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, movesPerExercise, completed: 0 };
-      $("active-user").textContent = userInput.value.trim();
+      $("active-user").textContent = profileName;
       $("home").hidden = true; $("training").hidden = false;
       showTime(seconds);
       await nextExercise();
     } catch (error) { homeError.textContent = errorText(error); }
-    finally { $("start").disabled = false; }
+    finally { $("start").disabled = resetting || localPending || cloudBusy || !cloudUid || !cloudId || !profile; }
   });
   $("next").addEventListener("click", () => {
     if (phase === "turn-error") continueSequence();
@@ -883,4 +1084,14 @@
   window.addEventListener("beforeunload", event => {
     if (localPending) { event.preventDefault(); event.returnValue = ""; }
   });
+  (async () => {
+    setCloudBusy(true);
+    try {
+      const uid = await ChessCloud.currentUser();
+      if (uid) await enterCloudAccount(uid);
+    } catch (error) {
+      $("cloud-status").textContent = "No se pudo recuperar la sesión: " + errorText(error);
+      $("cloud-panel").open = true;
+    } finally { setCloudBusy(false); }
+  })();
 })();

@@ -14,6 +14,10 @@
   function isImmediateRecapture(square, uci) {
     return !!square && typeof uci === "string" && uci.slice(2, 4) === square;
   }
+  function onlyPlayableMove(chess) {
+    const moves = chess.moves({ verbose: true }).filter(move => !move.promotion || move.promotion === "q");
+    return moves.length === 1 ? moves[0] : null;
+  }
   function matchingPlies(history, finalFen, side, start, end) {
     let moveNumber = Number(finalFen.split(" ")[5]) - history.filter(move => move.color === "b").length;
     const plies = [];
@@ -45,7 +49,7 @@
     if (!eligible.length || random() >= 0.05) return null;
     return eligible[Math.floor(random() * eligible.length)].event;
   }
-  const api = { positionKey, seenBefore, captureSquare, isImmediateRecapture, matchingPlies, chooseReview };
+  const api = { positionKey, seenBefore, captureSquare, isImmediateRecapture, onlyPlayableMove, matchingPlies, chooseReview };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessReview = api;
 })(globalThis);
