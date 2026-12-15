@@ -99,6 +99,7 @@ test("asks before starting the clock and reveals and saves the evaluation only a
   const saved = [];
   class Chess {
     load_pgn() { return true; }
+    moves() { return ["e4"]; }
     history() { return [{ color: "w", from: "e2", to: "e4" }]; }
     fen() { return "position w - - 0 1"; }
     turn() { return "w"; }
@@ -116,13 +117,14 @@ test("asks before starting the clock and reveals and saves the evaluation only a
     removeEventListener(type) { delete this.listeners[type]; }
     postMessage(message) {
       const response = message === "uci" ? "uciok" : message === "isready" ? "readyok" :
+        message === "go infinite" ? "info depth 11 multipv 1 score cp 10 pv e2e4" :
         message.startsWith("go ") ? "info depth 10 multipv 1 score cp 50 pv e2e4\nbestmove e2e4" : null;
-      if (response) setImmediate(() => this.listeners.message({ data: response }));
+      if (response) setImmediate(() => { if (this.listeners.message) this.listeners.message({ data: response }); });
     }
     terminate() {}
   }
   const environment = {
-    Chess, Worker, crypto: webcrypto, setTimeout, clearTimeout,
+    Chess, Worker, AbortController, crypto: webcrypto, setTimeout, clearTimeout,
     setInterval: () => { intervals++; return 1; }, clearInterval: () => {},
     ChessReview: {
       chooseReview: () => null, matchingPlies: () => [0], onlyPlayableMove: () => null,
@@ -145,6 +147,7 @@ test("asks before starting the clock and reveals and saves the evaluation only a
   assert.equal(elements.get("timer").textContent, "02:00");
   assert.equal(intervals, 0);
   assert.equal(saved.length, 0);
+  for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
   click("position-white");
   assert.equal(elements.get("position-choices").hidden, true);
   assert.equal(elements.get("position-result").hidden, true);
@@ -167,12 +170,12 @@ test("asks before starting the clock and reveals and saves the evaluation only a
   await boardClick("e4");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements.get("position-result").hidden, false);
-  assert.match(elements.get("position-result").children[0].textContent, /parcialmente correcta/);
-  assert.equal(elements.get("position-score").textContent, 1);
+  assert.match(elements.get("position-result").children[0].textContent, /incorrecta/);
+  assert.equal(elements.get("position-score").textContent, 0);
   assert.equal(saved.length, 2);
   assert.equal(saved[1].positionEvaluation.choice, "white");
-  assert.equal(saved[1].positionEvaluation.actual, "slightWhite");
-  assert.equal(saved[1].positionEvaluation.delta, 1);
+  assert.equal(saved[1].positionEvaluation.actual, "equal");
+  assert.equal(saved[1].positionEvaluation.delta, -1);
 });
 
 test("prefetches while playing, retains dynamic reviews and displays Black's evaluations from White's side", async () => {
@@ -181,6 +184,7 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
   const saved = [];
   class Chess {
     load_pgn() { return true; }
+    moves() { return ["e5"]; }
     history() { return [{ color: "b", from: "e7", to: "e5" }]; }
     fen() { return "position b - - 0 1"; }
     turn() { return "b"; }
@@ -197,9 +201,10 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
     addEventListener(type, listener) { this.listeners[type] = listener; }
     removeEventListener(type) { delete this.listeners[type]; }
     postMessage(message) {
-      if (message.startsWith("go ")) searches++;
-      if (message.startsWith("go ") && searches === 4) return;
+      if (message.startsWith("go movetime")) searches++;
+      if (message.startsWith("go movetime") && searches === 4) return;
       const response = message === "uci" ? "uciok" : message === "isready" ? "readyok" :
+        message === "go infinite" ? "info depth 11 multipv 1 score cp 50 pv e7e5" :
         message.startsWith("go ") ? "info depth 10 multipv 1 score cp 50 pv e7e5\nbestmove e7e5" : null;
       if (response) setImmediate(() => { if (this.listeners.message) this.listeners.message({ data: response }); });
     }

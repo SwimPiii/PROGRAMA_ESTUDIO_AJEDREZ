@@ -1,8 +1,23 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
+const { engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
 const cp = value => ({ type: "cp", value });
 const mate = value => ({ type: "mate", value });
+
+test("uses only complete, unbounded engine variations at the same depth", () => {
+  const lines = engineLines(2);
+  lines.add("info depth 10 multipv 1 score cp 66 pv e2e4");
+  assert.equal(lines.result(), null);
+  lines.add("info depth 10 multipv 2 score cp 40 pv d2d4");
+  assert.deepEqual(lines.result().map(line => line.score.value), [66, 40]);
+  lines.add("info depth 11 multipv 1 score cp 30 pv e2e4");
+  lines.add("info depth 11 multipv 2 score cp 20 upperbound pv d2d4");
+  assert.deepEqual(lines.result().map(line => line.score.value), [66, 40]);
+  lines.add("info depth 11 multipv 2 score cp 20 pv d2d4");
+  assert.deepEqual(lines.result().map(line => line.score.value), [30, 20]);
+  lines.add("info depth 9 multipv 1 score cp 99 pv e2e4");
+  assert.equal(lines.result()[0].score.value, 30);
+});
 
 test("shows centipawns and mates from White's perspective without changing the engine score", () => {
   const score = cp(80);

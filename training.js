@@ -6,6 +6,27 @@
     white: "Ventaja blanca",
     black: "Ventaja negra"
   };
+  function engineLines(count) {
+    let depth = 0, pending = new Map(), complete = null;
+    return {
+      add(line) {
+        const parts = line.split(/\s+/), d = parts.indexOf("depth"), s = parts.indexOf("score");
+        const p = parts.indexOf("pv"), m = parts.indexOf("multipv");
+        if (d < 0 || s < 0 || p < 0 || !parts[p + 1] ||
+            parts.includes("lowerbound") || parts.includes("upperbound") ||
+            !["cp", "mate"].includes(parts[s + 1])) return;
+        const nextDepth = Number(parts[d + 1]), index = m < 0 ? 1 : Number(parts[m + 1]);
+        const value = Number(parts[s + 2]);
+        if (!Number.isInteger(nextDepth) || nextDepth < 1 || !Number.isInteger(index) ||
+            index < 1 || index > count || !Number.isInteger(value)) return;
+        if (nextDepth < depth) return;
+        if (nextDepth > depth) { depth = nextDepth; pending = new Map(); }
+        pending.set(index, { uci: parts[p + 1], score: { type: parts[s + 1], value }, depth });
+        if (pending.size === count) complete = Array.from({ length: count }, (_, i) => pending.get(i + 1));
+      },
+      result() { return complete; }
+    };
+  }
   function whiteScore(score, side) {
     if (!score) return score;
     if (!["w", "b"].includes(side)) throw new Error("El turno de la posición no es válido.");
@@ -110,7 +131,7 @@
     }
     return summary;
   }
-  const api = { positionLabels, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
+  const api = { positionLabels, engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

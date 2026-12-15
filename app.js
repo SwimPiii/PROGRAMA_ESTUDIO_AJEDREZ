@@ -41,6 +41,7 @@
   let cloudBusy = false;
   let catalog = null;
   let prefetch = null;
+  let livePosition = null;
   new MutationObserver(() => { $("training-sync").textContent = syncStatus.textContent; }).observe(syncStatus, { childList: true, characterData: true, subtree: true });
   $("training-sync").textContent = syncStatus.textContent;
 
@@ -582,8 +583,9 @@
   async function analyze(fen, count, milliseconds, background = null) {
     if (!background && !worker) worker = new Worker("engine/stockfish.js");
     const engine = background ? background.engine : worker;
+    const lineCount = Math.min(count, new Chess(fen).moves().length);
     return new Promise((resolve, reject) => {
-      const lines = new Map();
+      const lines = ChessTraining.engineLines(lineCount);
       let stage = "uci";
       let finished = false;
       const guard = setTimeout(() => fail(new Error("Stockfish no respondió a tiempo.")), milliseconds + 15000);
@@ -603,7 +605,7 @@
         for (const line of data.split(/\r?\n/)) {
           if (stage === "uci" && line.startsWith("uciok")) {
             stage = "ready";
-            engine.postMessage(`setoption name MultiPV value ${count}`);
+            engine.postMessage(`setoption name MultiPV value ${lineCount}`);
             engine.postMessage("ucinewgame");
             engine.postMessage("isready");
           } else if (stage === "ready" && line.startsWith("readyok")) {
@@ -611,16 +613,11 @@
             engine.postMessage("position fen " + fen);
             engine.postMessage("go movetime " + milliseconds);
           } else if (stage === "search" && line.startsWith("info ")) {
-            const parts = line.split(/\s+/), scoreIndex = parts.indexOf("score"), pvIndex = parts.indexOf("pv"), multiIndex = parts.indexOf("multipv");
-            if (scoreIndex < 0 || pvIndex < 0 || !parts[pvIndex + 1] || !["cp", "mate"].includes(parts[scoreIndex + 1])) continue;
-            const value = Number(parts[scoreIndex + 2]);
-            if (!Number.isFinite(value)) continue;
-            const index = multiIndex < 0 ? 1 : Number(parts[multiIndex + 1]);
-            lines.set(index, { uci: parts[pvIndex + 1], score: { type: parts[scoreIndex + 1], value } });
+            lines.add(line);
           } else if (stage === "search" && line.startsWith("bestmove")) {
             finished = true; cleanup();
-            const result = [...lines.entries()].sort((a, b) => a[0] - b[0]).map(entry => entry[1]);
-            if (!result.length) { reject(new Error("Stockfish no devolvió valoraciones para esta posición.")); return; }
+            const result = lines.result();
+            if (!result) { reject(new Error("Stockfish no devolvió un análisis completo para esta posición.")); return; }
             try {
               for (const move of result) {
                 const temp = new Chess(fen);
@@ -641,6 +638,64 @@
       }
       engine.postMessage("uci");
     });
+  }
+  function deepenPosition(prepared, signal, engine) {
+    const fen = prepared.position.candidate.fen();
+    const lines = ChessTraining.engineLines(prepared.found.length);
+    let stage = "uci", stopped = false;
+    let guard = setTimeout(() => fail("Stockfish no respondió al iniciar el análisis adicional."), 30000);
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      clearTimeout(guard);
+      signal.removeEventListener("abort", stop);
+      engine.terminate();
+    };
+    const fail = message => {
+      stop();
+      prepared.analysisError = message;
+      if (livePosition === prepared) boardStatus.textContent = `${message} Se usará el análisis inicial.`;
+    };
+    prepared.stop = stop;
+    signal.addEventListener("abort", stop, { once: true });
+    if (signal.aborted) { stop(); return; }
+    engine.addEventListener("error", () => fail("No se pudo continuar el análisis."));
+    engine.addEventListener("message", event => {
+      if (stopped) return;
+      const data = typeof event.data === "string" ? event.data : event.data && event.data.data;
+      if (typeof data !== "string") return;
+      for (const line of data.split(/\r?\n/)) {
+        if (stage === "uci" && line.startsWith("uciok")) {
+          stage = "ready";
+          engine.postMessage(`setoption name MultiPV value ${prepared.found.length}`);
+          engine.postMessage("isready");
+        } else if (stage === "ready" && line.startsWith("readyok")) {
+          stage = "search";
+          engine.postMessage("position fen " + fen);
+          engine.postMessage("go infinite");
+        } else if (stage === "search" && line.startsWith("info ")) {
+          lines.add(line);
+          const result = lines.result();
+          if (!result) continue;
+          clearTimeout(guard);
+          guard = null;
+          if (result[0].depth <= prepared.found[0].depth ||
+              ChessReview.isImmediateRecapture(prepared.position.captureSquare, result[0].uci)) continue;
+          try {
+            const parsed = result.map(move => {
+              const temp = new Chess(fen);
+              const played = temp.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] });
+              if (!played) throw new Error("Stockfish devolvió un movimiento inválido.");
+              return { ...move, san: played.san };
+            });
+            prepared.found = parsed;
+          } catch (error) { fail("Stockfish devolvió un análisis inválido."); return; }
+        } else if (stage === "search" && line.startsWith("bestmove")) {
+          fail("Stockfish detuvo el análisis adicional.");
+        }
+      }
+    });
+    engine.postMessage("uci");
   }
   function getRange() {
     const range = $("interval").value.trim();
@@ -690,7 +745,12 @@
       }
       if (ChessReview.onlyPlayableMove(position.candidate)) continue;
       const found = await analyze(position.candidate.fen(), 3, candidateAnalysisMs, background);
-      if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) return { position, found };
+      if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) {
+        const prepared = { position, found };
+        deepenPosition(prepared, background.signal, background.engine);
+        background.retained = true;
+        return prepared;
+      }
     }
     throw new Error("No se encontró una posición válida sin jugada obligada ni recaptura inmediata entre las posiciones probadas. Amplía el intervalo y vuelve a intentarlo.");
   }
@@ -709,7 +769,7 @@
       try { return await prepareRandomPosition(session, catalog, cloudUid, background); }
       finally {
         controller.signal.removeEventListener("abort", terminate);
-        terminate();
+        if (!background.retained) background.engine.terminate();
       }
     }).then(value => ({ value }), error => ({ error }));
     prefetch = { controller, promise };
@@ -736,10 +796,16 @@
         const candidate = new Chess(review.fen);
         if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
         if (!ChessReview.onlyPlayableMove(candidate)) {
-          const found = await analyze(candidate.fen(), 3, candidateAnalysisMs);
-          if (!ChessReview.isImmediateRecapture(review.captureSquare, found[0].uci)) {
-            prepared = { position: { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare }, found };
-          }
+          const controller = new AbortController();
+          const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+          try {
+            const found = await analyze(candidate.fen(), 3, candidateAnalysisMs, background);
+            if (!ChessReview.isImmediateRecapture(review.captureSquare, found[0].uci)) {
+              prepared = { position: { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare }, found };
+              deepenPosition(prepared, controller.signal, background.engine);
+              background.retained = true;
+            }
+          } finally { if (!background.retained) background.engine.terminate(); }
         }
       }
       if (!prepared) {
@@ -749,10 +815,16 @@
           const result = await pending.promise;
           if (result.error) throw result.error;
           prepared = result.value;
-        } else prepared = await prepareRandomPosition(session, catalog, cloudUid, null);
+        } else {
+          const controller = new AbortController();
+          const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+          try { prepared = await prepareRandomPosition(session, catalog, cloudUid, background); }
+          finally { if (!background.retained) background.engine.terminate(); }
+        }
       }
       const { position, found } = prepared;
       solutions = found;
+      livePosition = prepared;
       if (session.completed + 1 >= session.total) cancelPrefetch();
       chess = position.candidate;
       currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
@@ -767,7 +839,9 @@
       $("result-title").textContent = "Evalúa la posición";
       $("result-description").textContent = "";
       $("position-choices").hidden = false;
-      boardStatus.textContent = `Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
+      boardStatus.textContent = prepared.analysisError
+        ? `${prepared.analysisError} Se usará el análisis inicial.`
+        : `Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
       startPrefetch();
     } catch (error) {
       cancelPrefetch();
@@ -780,6 +854,9 @@
   for (const choice of Object.keys(ChessTraining.positionLabels)) {
     $(`position-${choice}`).addEventListener("click", () => {
       if (phase !== "position-evaluation") return;
+      livePosition.stop();
+      solutions = livePosition.found;
+      livePosition = null;
       currentPosition.positionEvaluation = ChessTraining.gradePosition(solutions[0].score, chess.turn(), choice);
       $("position-choices").hidden = true;
       phase = "answering";
@@ -1115,6 +1192,8 @@
   });
   $("back-home").addEventListener("click", () => {
     cancelPrefetch();
+    if (livePosition) livePosition.stop();
+    livePosition = null;
     stopAnalysis();
     $("analysis-panel").hidden = true;
     stopTimer(); phase = "home"; $("training").hidden = true; $("home").hidden = false;
