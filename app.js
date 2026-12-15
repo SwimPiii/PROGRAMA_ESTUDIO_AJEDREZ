@@ -40,8 +40,7 @@
   let cloudPending = null;
   let cloudBusy = false;
   let catalog = null;
-  let catalogGames = [];
-  let catalogBlockIndex = -1;
+  let prefetch = null;
   new MutationObserver(() => { $("training-sync").textContent = syncStatus.textContent; }).observe(syncStatus, { childList: true, characterData: true, subtree: true });
   $("training-sync").textContent = syncStatus.textContent;
 
@@ -411,7 +410,6 @@
       profile = null;
       profileName = "";
       catalog = null;
-      catalogGames = [];
       dbStatus.textContent = "Inicia sesión para usar la base compartida.";
       $("cloud-account").hidden = true;
       $("cloud-login").hidden = false;
@@ -533,12 +531,12 @@
     } catch (error) { cloudSaveError(error); }
     updateProfileSummary();
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
-    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el lado que juega.`;
+    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el punto de vista de las blancas.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
     const colors = ["#73d891", "#f1d45b", "#f3a056"];
     resultArrows = solutions.map((move, i) => ({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), color: colors[i] }));
-    const rows = solutions.map((move, i) => resultLine(["Mejor opción", "Segunda opción", "Tercera opción"][i], `${move.san} · ${formatEval(move.score)}`, colors[i]));
-    rows.push(resultLine(played ? `Tu jugada · ${played.san}` : "Tu jugada · sin respuesta", formatEval(evaluation), "#d8dfe0"));
+    const rows = solutions.map((move, i) => resultLine(["Mejor opción", "Segunda opción", "Tercera opción"][i], `${move.san} · ${formatEval(ChessTraining.whiteScore(move.score, chess.turn()))}`, colors[i]));
+    rows.push(resultLine(played ? `Tu jugada · ${played.san}` : "Tu jugada · sin respuesta", formatEval(ChessTraining.whiteScore(evaluation, chess.turn())), "#d8dfe0"));
     $("result-lines").replaceChildren(...rows);
     if (finished) {
       const position = currentPosition.positionEvaluation;
@@ -581,20 +579,24 @@
     } catch (error) { cloudSaveError(error); }
   });
 
-  async function analyze(fen, count, milliseconds) {
-    if (!worker) worker = new Worker("engine/stockfish.js");
-    const engine = worker;
+  async function analyze(fen, count, milliseconds, background = null) {
+    if (!background && !worker) worker = new Worker("engine/stockfish.js");
+    const engine = background ? background.engine : worker;
     return new Promise((resolve, reject) => {
       const lines = new Map();
       let stage = "uci";
       let finished = false;
       const guard = setTimeout(() => fail(new Error("Stockfish no respondió a tiempo.")), milliseconds + 15000);
-      function cleanup() { clearTimeout(guard); engine.removeEventListener("message", onMessage); engine.removeEventListener("error", onError); }
+      function cleanup() {
+        clearTimeout(guard); engine.removeEventListener("message", onMessage); engine.removeEventListener("error", onError);
+        if (background) background.signal.removeEventListener("abort", onAbort);
+      }
       function fail(error) {
         if (finished) return;
         finished = true; cleanup(); engine.terminate(); if (worker === engine) worker = null; reject(error);
       }
       function onError() { fail(new Error("No se pudo ejecutar Stockfish en este navegador.")); }
+      function onAbort() { fail(new Error("Preparación cancelada.")); }
       function onMessage(event) {
         const data = typeof event.data === "string" ? event.data : event.data && event.data.data;
         if (typeof data !== "string") return;
@@ -633,6 +635,10 @@
       }
       engine.addEventListener("message", onMessage);
       engine.addEventListener("error", onError);
+      if (background) {
+        if (background.signal.aborted) { onAbort(); return; }
+        background.signal.addEventListener("abort", onAbort, { once: true });
+      }
       engine.postMessage("uci");
     });
   }
@@ -642,18 +648,9 @@
     if (range && (!match || Number(match[1]) < 1 || Number(match[2]) < Number(match[1]))) throw new Error("El intervalo debe tener el formato 20-40.");
     return { start: match ? Number(match[1]) : 1, end: match ? Number(match[2]) : Infinity };
   }
-  function pickPosition(tried) {
-    const { start, end } = session.range;
-    const review = ChessReview.chooseReview(profile.events, session.side, start, end, Math.random,
-      event => (event.captureSquare === null || /^[a-h][1-8]$/.test(event.captureSquare)) && !tried.has(`review:${event.id}`));
-    if (review) {
-      const candidate = new Chess(review.fen);
-      if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
-      tried.add(`review:${review.id}`);
-      return { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare };
-    }
-    const sourceGames = catalogGames;
-    const sourceKey = `cloud:${catalogBlockIndex}`;
+  function pickPosition(tried, sourceGames, blockIndex, settings) {
+    const { start, end } = settings.range;
+    const sourceKey = `cloud:${blockIndex}`;
     const offset = Math.floor(Math.random() * sourceGames.length);
     for (let i = 0; i < sourceGames.length; i++) {
       const gameIndex = (offset + i) % sourceGames.length;
@@ -663,7 +660,7 @@
       try { loaded = candidate.load_pgn(raw, { sloppy: true }); } catch (error) { continue; }
       if (!loaded) continue;
       const history = candidate.history({ verbose: true });
-      const plies = ChessReview.matchingPlies(history, candidate.fen(), session.side, start, end)
+      const plies = ChessReview.matchingPlies(history, candidate.fen(), settings.side, start, end)
         .filter(ply => !tried.has(`${sourceKey}:${gameIndex}:${ply}`));
       if (!plies.length) continue;
       const ply = plies[Math.floor(Math.random() * plies.length)];
@@ -674,13 +671,48 @@
     }
     return null;
   }
-  async function loadCatalogBlock() {
-    const index = ChessCatalog.chooseBlock(catalog.counts);
-    const text = await ChessCloud.catalogBlock(cloudUid, catalog.version, index);
+  async function loadCatalogBlock(info, uid) {
+    const index = ChessCatalog.chooseBlock(info.counts);
+    const text = await ChessCloud.catalogBlock(uid, info.version, index);
     const parsed = ChessCatalog.gamesIn(text);
-    if (parsed.length !== catalog.counts[index]) throw new Error("Un bloque de la base compartida está incompleto.");
-    catalogGames = parsed;
-    catalogBlockIndex = index;
+    if (parsed.length !== info.counts[index]) throw new Error("Un bloque de la base compartida está incompleto.");
+    return { index, games: parsed };
+  }
+  async function prepareRandomPosition(settings, info, uid, background) {
+    const tried = new Set();
+    let block = await loadCatalogBlock(info, uid);
+    for (let attempt = 0; attempt < maxPositionAttempts; attempt++) {
+      if (background && background.signal.aborted) throw new Error("Preparación cancelada.");
+      const position = pickPosition(tried, block.games, block.index, settings);
+      if (!position) {
+        block = await loadCatalogBlock(info, uid);
+        continue;
+      }
+      if (ChessReview.onlyPlayableMove(position.candidate)) continue;
+      const found = await analyze(position.candidate.fen(), 3, candidateAnalysisMs, background);
+      if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) return { position, found };
+    }
+    throw new Error("No se encontró una posición válida sin jugada obligada ni recaptura inmediata entre las posiciones probadas. Amplía el intervalo y vuelve a intentarlo.");
+  }
+  function cancelPrefetch() {
+    if (prefetch) prefetch.controller.abort();
+    prefetch = null;
+  }
+  function startPrefetch() {
+    if (prefetch || session.completed + 1 >= session.total) return;
+    const controller = new AbortController();
+    const promise = Promise.resolve().then(async () => {
+      if (controller.signal.aborted) throw new Error("Preparación cancelada.");
+      const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+      const terminate = () => background.engine.terminate();
+      controller.signal.addEventListener("abort", terminate, { once: true });
+      try { return await prepareRandomPosition(session, catalog, cloudUid, background); }
+      finally {
+        controller.signal.removeEventListener("abort", terminate);
+        terminate();
+      }
+    }).then(value => ({ value }), error => ({ error }));
+    prefetch = { controller, promise };
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
@@ -690,36 +722,38 @@
     $("position-choices").hidden = true;
     $("position-result").hidden = true;
     $("session-result").hidden = true;
-    $("result-title").textContent = "Preparando posición";
-    $("result-description").textContent = "Stockfish está buscando las mejores opciones. El reloj comienza después.";
-    boardStatus.textContent = "Analizando la posición…";
+    $("result-title").textContent = "Configurando entrenamiento";
+    $("result-description").textContent = "Preparando la siguiente posición…";
+    boardStatus.textContent = "Preparando la posición…";
     selected = null; resultArrows = []; lastReply = null;
     $("seen-before").hidden = true;
     try {
-      const tried = new Set();
-      let position = null;
-      boardStatus.textContent = "Cargando partidas de la base compartida…";
-      await loadCatalogBlock();
-      for (let attempt = 0; attempt < maxPositionAttempts; attempt++) {
-        position = pickPosition(tried);
-        if (!position) {
-          await loadCatalogBlock();
-          continue;
+      const { start, end } = session.range;
+      const review = ChessReview.chooseReview(profile.events, session.side, start, end, Math.random,
+        event => event.captureSquare === null || /^[a-h][1-8]$/.test(event.captureSquare));
+      let prepared = null;
+      if (review) {
+        const candidate = new Chess(review.fen);
+        if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
+        if (!ChessReview.onlyPlayableMove(candidate)) {
+          const found = await analyze(candidate.fen(), 3, candidateAnalysisMs);
+          if (!ChessReview.isImmediateRecapture(review.captureSquare, found[0].uci)) {
+            prepared = { position: { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare }, found };
+          }
         }
-        if (ChessReview.onlyPlayableMove(position.candidate)) {
-          position = null;
-          boardStatus.textContent = `Buscando otra posición: descartada una jugada obligada (${attempt + 1}/${maxPositionAttempts}).`;
-          continue;
-        }
-        const found = await analyze(position.candidate.fen(), 3, candidateAnalysisMs);
-        if (!ChessReview.isImmediateRecapture(position.captureSquare, found[0].uci)) {
-          solutions = found;
-          break;
-        }
-        position = null;
-        boardStatus.textContent = `Buscando otra posición: descartada una recaptura inmediata (${attempt + 1}/${maxPositionAttempts}).`;
       }
-      if (!position) throw new Error("No se encontró una posición válida sin jugada obligada ni recaptura inmediata entre las posiciones probadas. Amplía el intervalo y vuelve a intentarlo.");
+      if (!prepared) {
+        if (prefetch) {
+          const pending = prefetch;
+          prefetch = null;
+          const result = await pending.promise;
+          if (result.error) throw result.error;
+          prepared = result.value;
+        } else prepared = await prepareRandomPosition(session, catalog, cloudUid, null);
+      }
+      const { position, found } = prepared;
+      solutions = found;
+      if (session.completed + 1 >= session.total) cancelPrefetch();
       chess = position.candidate;
       currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
       $("seen-before").hidden = !currentPosition.seen;
@@ -731,10 +765,12 @@
       remaining = session.seconds;
       showTime(remaining);
       $("result-title").textContent = "Evalúa la posición";
-      $("result-description").textContent = "Elige la valoración para las blancas. Tienes todo el tiempo que necesites; el reloj empezará al responder.";
+      $("result-description").textContent = "";
       $("position-choices").hidden = false;
       boardStatus.textContent = `Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
+      startPrefetch();
     } catch (error) {
+      cancelPrefetch();
       phase = "error";
       $("result-title").textContent = "No se pudo preparar";
       $("result-description").textContent = errorText(error);
@@ -912,7 +948,7 @@
             $("analysis-forward").disabled = false;
             const depthIndex = parts.indexOf("depth");
             const depth = depthIndex >= 0 ? ` · profundidad ${parts[depthIndex + 1]}` : "";
-            const whiteScore = { type: parts[scoreIndex + 1], value: side === "w" ? value : -value };
+            const whiteScore = ChessTraining.whiteScore({ type: parts[scoreIndex + 1], value }, side);
             $("analysis-status").textContent = `Evaluación para blancas: ${formatEval(whiteScore)}${depth}`;
             $("analysis-line").textContent = `Línea: ${pv.join(" ")}`;
           } else if (stage === "search" && line.startsWith("bestmove")) {
@@ -1073,10 +1109,12 @@
   $("next").addEventListener("click", () => {
     if (phase === "turn-error") continueSequence();
     else if (session.completed >= session.total) {
+      cancelPrefetch();
       phase = "home"; $("training").hidden = true; $("home").hidden = false;
     } else nextExercise();
   });
   $("back-home").addEventListener("click", () => {
+    cancelPrefetch();
     stopAnalysis();
     $("analysis-panel").hidden = true;
     stopTimer(); phase = "home"; $("training").hidden = true; $("home").hidden = false;

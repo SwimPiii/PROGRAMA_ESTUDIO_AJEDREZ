@@ -6,13 +6,18 @@
     white: "Ventaja blanca",
     black: "Ventaja negra"
   };
+  function whiteScore(score, side) {
+    if (!score) return score;
+    if (!["w", "b"].includes(side)) throw new Error("El turno de la posición no es válido.");
+    return { type: score.type, value: side === "w" ? score.value : -score.value };
+  }
   function gradePosition(score, side, choice) {
     if (!score || !["cp", "mate"].includes(score.type) || !Number.isInteger(score.value) ||
         (score.type === "mate" && score.value === 0) || !["w", "b"].includes(side) ||
         !Object.prototype.hasOwnProperty.call(positionLabels, choice)) {
       throw new Error("No se puede valorar la evaluación de la posición.");
     }
-    const value = side === "w" ? score.value : -score.value;
+    const value = whiteScore(score, side).value;
     const actual = score.type === "mate" ? (value > 0 ? "white" : "black") :
       value > 60 ? "white" : value > 30 ? "slightWhite" :
       value < -60 ? "black" : value < -30 ? "slightBlack" : "equal";
@@ -105,7 +110,7 @@
     }
     return summary;
   }
-  const api = { positionLabels, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
+  const api = { positionLabels, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

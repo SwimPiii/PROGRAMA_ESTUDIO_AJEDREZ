@@ -1,8 +1,19 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
+const { whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
 const cp = value => ({ type: "cp", value });
 const mate = value => ({ type: "mate", value });
+
+test("shows centipawns and mates from White's perspective without changing the engine score", () => {
+  const score = cp(80);
+  assert.deepEqual(whiteScore(score, "b"), cp(-80));
+  assert.deepEqual(score, cp(80));
+  assert.deepEqual(whiteScore(cp(-80), "b"), cp(80));
+  assert.deepEqual(whiteScore(mate(3), "b"), mate(-3));
+  assert.deepEqual(whiteScore(mate(-3), "b"), mate(3));
+  assert.deepEqual(whiteScore(cp(-80), "w"), cp(-80));
+  assert.equal(whiteScore(null, "b"), null);
+});
 
 test("classifies the exact evaluation boundaries from White's perspective", () => {
   for (const [value, expected] of [[-61, "black"], [-60, "slightBlack"], [-31, "slightBlack"],

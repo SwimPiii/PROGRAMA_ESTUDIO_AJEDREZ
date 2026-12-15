@@ -33,7 +33,7 @@ async function setup(overrides = {}, environment = {}) {
   const context = {
     document: {
       getElementById: id => elements.get(id),
-      createElement: () => ({ append() {}, appendChild() {}, setAttribute() {}, dataset: {}, style: { setProperty() {} } }),
+      createElement: () => ({ children: [], append(...children) { this.children.push(...children); }, appendChild(child) { this.children.push(child); }, setAttribute() {}, dataset: {}, style: { setProperty() {} } }),
       createElementNS: () => ({ setAttribute() {}, appendChild() {} })
     },
     window, ChessCloud: cloud, ChessTraining: training,
@@ -173,4 +173,91 @@ test("asks before starting the clock and reveals and saves the evaluation only a
   assert.equal(saved[1].positionEvaluation.choice, "white");
   assert.equal(saved[1].positionEvaluation.actual, "slightWhite");
   assert.equal(saved[1].positionEvaluation.delta, 1);
+});
+
+test("prefetches while playing, retains dynamic reviews and displays Black's evaluations from White's side", async () => {
+  const { webcrypto } = require("node:crypto");
+  let downloads = 0, searches = 0, terminated = 0;
+  const saved = [];
+  class Chess {
+    load_pgn() { return true; }
+    history() { return [{ color: "b", from: "e7", to: "e5" }]; }
+    fen() { return "position b - - 0 1"; }
+    turn() { return "b"; }
+    game_over() { return false; }
+    in_checkmate() { return false; }
+    in_draw() { return false; }
+    undo() {}
+    board() { return Array.from({ length: 8 }, () => Array(8).fill(null)); }
+    get(square) { return square === "e7" ? { color: "b", type: "p" } : null; }
+    move(move) { return { from: move.from, to: move.to, san: "e5" }; }
+  }
+  class Worker {
+    constructor() { this.listeners = {}; }
+    addEventListener(type, listener) { this.listeners[type] = listener; }
+    removeEventListener(type) { delete this.listeners[type]; }
+    postMessage(message) {
+      if (message.startsWith("go ")) searches++;
+      if (message.startsWith("go ") && searches === 4) return;
+      const response = message === "uci" ? "uciok" : message === "isready" ? "readyok" :
+        message.startsWith("go ") ? "info depth 10 multipv 1 score cp 50 pv e7e5\nbestmove e7e5" : null;
+      if (response) setImmediate(() => { if (this.listeners.message) this.listeners.message({ data: response }); });
+    }
+    terminate() { terminated++; }
+  }
+  const environment = {
+    Chess, Worker, AbortController, crypto: webcrypto, setTimeout, clearTimeout,
+    setInterval: () => 1, clearInterval: () => {},
+    ChessReview: {
+      chooseReview: () => saved.length === 1 ? saved[0] : null, matchingPlies: () => [0], onlyPlayableMove: () => null,
+      isImmediateRecapture: () => false, captureSquare: () => null, seenBefore: () => false
+    },
+    ChessCatalog: { chooseBlock: () => 0, gamesIn: () => ["game"] }
+  };
+  const { elements, click } = await setup({
+    catalogInfo: async () => ({ version: "v", counts: [1] }),
+    catalogBlock: async () => { downloads++; return "game"; },
+    saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; }
+  }, environment);
+  for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "4", "moves-per-exercise": "1", side: "b" })) {
+    elements.get(id).value = value;
+  }
+  await click("cloud-sign-in");
+  await click("start");
+  assert.equal(elements.get("result-description").textContent, "");
+  for (let i = 0; i < 10 && searches < 2; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(downloads, 2);
+  assert.equal(searches, 2);
+  click("position-slightBlack");
+  const boardClick = square => elements.get("chessboard").listeners.click({
+    target: { closest: () => ({ dataset: { coord: square } }) }
+  });
+  await boardClick("e7");
+  await boardClick("e5");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saved[0].positionEvaluation.delta, 2);
+  assert.match(elements.get("result-lines").children[0].children[2].textContent, /-0\.50/);
+  assert.match(elements.get("result-lines").children[1].children[2].textContent, /-0\.50/);
+  await click("next");
+  for (let i = 0; i < 10 && elements.get("position-choices").hidden; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements.get("exercise-label").textContent, /Ejercicio 2 de 4/);
+  assert.equal(elements.get("position-choices").hidden, false);
+  assert.equal(downloads, 2);
+  assert.equal(searches, 3);
+  click("position-slightBlack");
+  await boardClick("e7");
+  await boardClick("e5");
+  await new Promise(resolve => setImmediate(resolve));
+  await click("next");
+  for (let i = 0; i < 10 && elements.get("position-choices").hidden; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements.get("exercise-label").textContent, /Ejercicio 3 de 4/);
+  assert.equal(elements.get("position-choices").hidden, false);
+  for (let i = 0; i < 10 && searches < 4; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(downloads, 3);
+  assert.equal(searches, 4);
+  const before = terminated;
+  click("back-home");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(terminated > before);
+  assert.equal(elements.get("home").hidden, false);
 });
