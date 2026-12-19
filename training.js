@@ -79,7 +79,14 @@
       good: { outcome: "correct", grade: "good", delta: 3, label: "Buena jugada" },
       acceptable: { outcome: "correct", grade: "acceptable", delta: 1, label: "Jugada aceptable" }
     };
-    return grades[grade] || { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" };
+    if (grades[grade]) return grades[grade];
+    let penalty = 20;
+    if (best.type === "cp" && played.type === "cp") {
+      const loss = best.value - played.value;
+      const limit = Math.max(50, Math.min(150, best.value - 200));
+      penalty = Math.max(3, Math.min(20, 3 + Math.floor((loss - limit - 1) / 25)));
+    }
+    return { outcome: "incorrect", grade: "incorrect", delta: -penalty, label: "Error" };
   }
   function timeout() {
     return { outcome: "timeout", grade: "timeout", delta: -10, label: "Tiempo agotado" };

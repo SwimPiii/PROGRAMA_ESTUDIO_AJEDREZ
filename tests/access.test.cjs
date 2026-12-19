@@ -17,7 +17,7 @@ async function setup(overrides = {}, environment = {}) {
       hidden: /\shidden(?:\s|>)/.test(match[0]),
       value: "", textContent: "", listeners: {},
       addEventListener(type, handler) { this.listeners[type] = handler; },
-      replaceChildren(...children) { this.children = children; }, append() {}, appendChild() {}, setAttribute() {}, add() {}
+      replaceChildren(...children) { this.children = children; }, append() {}, appendChild(child) { this.children.push(child); }, setAttribute() {}, add() {}
     });
   }
   const cloud = {
@@ -93,7 +93,32 @@ test("a signed-in account without a profile keeps training setup hidden", async 
   assert.equal(elements.get("training-setup").hidden, true);
 });
 
-test("asks before starting the clock and reveals and saves the evaluation only after a sequence", async () => {
+test("stores the last-move preference per account in this browser and reports storage errors", async () => {
+  const values = new Map();
+  const localStorage = {
+    getItem: key => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: key => values.delete(key),
+    get length() { return values.size; },
+    key: index => [...values.keys()][index]
+  };
+  const first = await setup({}, { localStorage });
+  await first.click("cloud-sign-in");
+  assert.equal(first.elements.get("show-last-move").checked, false);
+  first.elements.get("show-last-move").checked = true;
+  first.elements.get("show-last-move").listeners.change();
+  const restored = await setup({ currentUser: async () => "uid" }, { localStorage });
+  assert.equal(restored.elements.get("show-last-move").checked, true);
+  const other = await setup({ currentUser: async () => "other" }, { localStorage });
+  assert.equal(other.elements.get("show-last-move").checked, false);
+  localStorage.setItem = () => { throw new Error("almacenamiento bloqueado"); };
+  restored.elements.get("show-last-move").checked = false;
+  restored.elements.get("show-last-move").listeners.change();
+  assert.equal(restored.elements.get("show-last-move").checked, true);
+  assert.match(restored.elements.get("home-error").textContent, /almacenamiento bloqueado/);
+});
+
+test("asks before starting the clock and reveals and saves the evaluation after one move", async () => {
   const { webcrypto } = require("node:crypto");
   let intervals = 0;
   const saved = [];
@@ -137,10 +162,11 @@ test("asks before starting the clock and reveals and saves the evaluation only a
     catalogBlock: async () => "game",
     saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; }
   }, environment);
-  for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "1", "moves-per-exercise": "2", side: "w" })) {
+  for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "1", side: "w" })) {
     elements.get(id).value = value;
   }
   await click("cloud-sign-in");
+  assert.equal(elements.has("moves-per-exercise"), false);
   await click("start");
   assert.equal(elements.get("position-choices").hidden, false);
   assert.equal(elements.get("position-result").hidden, true);
@@ -158,24 +184,16 @@ test("asks before starting the clock and reveals and saves the evaluation only a
   });
   await boardClick("e2");
   await boardClick("e4");
-  for (let i = 0; i < 10 && !elements.get("exercise-label").textContent.includes("Decisión 2"); i++) {
-    await new Promise(resolve => setImmediate(resolve));
-  }
-  assert.match(elements.get("exercise-label").textContent, /Decisión 2/);
-  assert.equal(elements.get("position-result").hidden, true);
-  assert.equal(elements.get("position-score").textContent, 0);
-  assert.equal(saved.length, 1);
-  assert.equal(saved[0].positionEvaluation, undefined);
-  await boardClick("e2");
-  await boardClick("e4");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(elements.get("position-result").hidden, false);
   assert.match(elements.get("position-result").children[0].textContent, /incorrecta/);
   assert.equal(elements.get("position-score").textContent, 0);
-  assert.equal(saved.length, 2);
-  assert.equal(saved[1].positionEvaluation.choice, "white");
-  assert.equal(saved[1].positionEvaluation.actual, "equal");
-  assert.equal(saved[1].positionEvaluation.delta, -1);
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0].exerciseEnd, true);
+  assert.equal(saved[0].lastMove, null);
+  assert.equal(saved[0].positionEvaluation.choice, "white");
+  assert.equal(saved[0].positionEvaluation.actual, "equal");
+  assert.equal(saved[0].positionEvaluation.delta, -1);
 });
 
 test("prefetches while playing, retains dynamic reviews and displays Black's evaluations from White's side", async () => {
@@ -202,7 +220,7 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
     removeEventListener(type) { delete this.listeners[type]; }
     postMessage(message) {
       if (message.startsWith("go movetime")) searches++;
-      if (message.startsWith("go movetime") && searches === 4) return;
+      if (message.startsWith("go movetime") && searches === 5) return;
       const response = message === "uci" ? "uciok" : message === "isready" ? "readyok" :
         message === "go infinite" ? "info depth 11 multipv 1 score cp 50 pv e7e5" :
         message.startsWith("go ") ? "info depth 10 multipv 1 score cp 50 pv e7e5\nbestmove e7e5" : null;
@@ -214,7 +232,8 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
     Chess, Worker, AbortController, crypto: webcrypto, setTimeout, clearTimeout,
     setInterval: () => 1, clearInterval: () => {},
     ChessReview: {
-      chooseReview: () => saved.length === 1 ? saved[0] : null, matchingPlies: () => [0], onlyPlayableMove: () => null,
+      chooseReview: () => saved.length === 1 ? saved[0] : saved.length === 2 ? { ...saved[1], lastMove: undefined } : null,
+      matchingPlies: () => [1], onlyPlayableMove: () => null,
       isImmediateRecapture: () => false, captureSquare: () => null, seenBefore: () => false
     },
     ChessCatalog: { chooseBlock: () => 0, gamesIn: () => ["game"] }
@@ -224,11 +243,23 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
     catalogBlock: async () => { downloads++; return "game"; },
     saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; }
   }, environment);
-  for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "4", "moves-per-exercise": "1", side: "b" })) {
+  for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "4", side: "b" })) {
     elements.get(id).value = value;
   }
   await click("cloud-sign-in");
+  elements.get("show-last-move").checked = true;
+  elements.get("show-last-move").listeners.change();
   await click("start");
+  const highlighted = () => elements.get("chessboard").children.filter(square => square.className.includes("last-move")).map(square => square.dataset.coord).sort();
+  assert.deepEqual(highlighted(), ["e5", "e7"]);
+  elements.get("black-bottom").checked = false;
+  elements.get("black-bottom").listeners.change();
+  assert.deepEqual(highlighted(), ["e5", "e7"]);
+  elements.get("show-last-move").checked = false;
+  elements.get("show-last-move").listeners.change();
+  assert.deepEqual(highlighted(), []);
+  elements.get("show-last-move").checked = true;
+  elements.get("show-last-move").listeners.change();
   assert.equal(elements.get("result-description").textContent, "");
   for (let i = 0; i < 10 && searches < 2; i++) await new Promise(resolve => setImmediate(resolve));
   assert.equal(downloads, 2);
@@ -241,12 +272,14 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
   await boardClick("e5");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(saved[0].positionEvaluation.delta, 2);
+  assert.deepEqual({ ...saved[0].lastMove }, { from: "e7", to: "e5" });
   assert.match(elements.get("result-lines").children[0].children[2].textContent, /-0\.50/);
   assert.match(elements.get("result-lines").children[1].children[2].textContent, /-0\.50/);
   await click("next");
   for (let i = 0; i < 10 && elements.get("position-choices").hidden; i++) await new Promise(resolve => setImmediate(resolve));
   assert.match(elements.get("exercise-label").textContent, /Ejercicio 2 de 4/);
   assert.equal(elements.get("position-choices").hidden, false);
+  assert.deepEqual(highlighted(), ["e5", "e7"]);
   assert.equal(downloads, 2);
   assert.equal(searches, 3);
   click("position-slightBlack");
@@ -257,8 +290,9 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
   for (let i = 0; i < 10 && elements.get("position-choices").hidden; i++) await new Promise(resolve => setImmediate(resolve));
   assert.match(elements.get("exercise-label").textContent, /Ejercicio 3 de 4/);
   assert.equal(elements.get("position-choices").hidden, false);
+  assert.deepEqual(highlighted(), []);
   for (let i = 0; i < 10 && searches < 4; i++) await new Promise(resolve => setImmediate(resolve));
-  assert.equal(downloads, 3);
+  assert.equal(downloads, 2);
   assert.equal(searches, 4);
   const before = terminated;
   click("back-home");

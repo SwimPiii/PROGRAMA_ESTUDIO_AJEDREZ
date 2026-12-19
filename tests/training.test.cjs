@@ -62,17 +62,36 @@ test("awards 12 points for the best move and alternatives within 0.30 pawns", ()
   assert.equal(gradeMove(best, cp(71), false).delta, 5);
   assert.equal(gradeMove(best, cp(9), false).delta, 1);
   assert.equal(gradeMove(best, cp(-10), false).delta, 1);
-  assert.deepEqual(gradeMove(best, cp(-11), false), { outcome: "incorrect", grade: "incorrect", delta: -10, label: "Error" });
+  assert.deepEqual(gradeMove(best, cp(-11), false), { outcome: "incorrect", grade: "incorrect", delta: -3, label: "Error" });
 });
 
 test("accepts a larger loss only while retaining a substantial winning advantage", () => {
   assert.equal(gradeMove(cp(354), cp(230), false).delta, 1);
   assert.equal(gradeMove(cp(500), cp(400), false).delta, 1);
   assert.equal(gradeMove(cp(350), cp(200), false).delta, 1);
-  assert.equal(gradeMove(cp(351), cp(200), false).delta, -10);
-  assert.equal(gradeMove(cp(300), cp(199), false).delta, -10);
-  assert.equal(gradeMove(cp(500), cp(100), false).delta, -10);
-  assert.equal(gradeMove(cp(0), cp(-51), false).delta, -10);
+  assert.equal(gradeMove(cp(351), cp(200), false).delta, -3);
+  assert.equal(gradeMove(cp(300), cp(199), false).delta, -3);
+  assert.equal(gradeMove(cp(500), cp(100), false).delta, -12);
+  assert.equal(gradeMove(cp(0), cp(-51), false).delta, -3);
+});
+
+test("increases penalties every 25 centipawns beyond the effective acceptance limit, capped at 20", () => {
+  for (const [loss, expected] of [[51, -3], [75, -3], [76, -4], [100, -4], [101, -5], [475, -19], [476, -20], [1000, -20]]) {
+    assert.equal(gradeMove(cp(0), cp(-loss), false).delta, expected);
+  }
+  for (const best of [0, 250, 300, 350, 500]) {
+    let previous = 0;
+    for (let loss = 1; loss <= 600; loss++) {
+      const { outcome, delta } = gradeMove(cp(best), cp(best - loss), false);
+      if (outcome === "incorrect") {
+        assert.ok(delta >= -20 && delta <= -3);
+        assert.ok(delta <= previous);
+        previous = delta;
+      }
+    }
+  }
+  assert.equal(gradeMove(cp(300), cp(200), false).delta, 1);
+  assert.equal(gradeMove(cp(300), cp(199), false).delta, -3);
 });
 
 test("grades mate improvements and slower or faster mates from the player's perspective", () => {
@@ -81,14 +100,14 @@ test("grades mate improvements and slower or faster mates from the player's pers
   assert.equal(gradeMove(mate(3), mate(6), false).delta, 1);
   assert.equal(gradeMove(mate(-7), mate(-4), false).delta, 1);
   assert.equal(gradeMove(mate(-7), mate(-9), false).delta, 5);
-  assert.equal(gradeMove(mate(3), mate(-2), false).delta, -10);
+  assert.equal(gradeMove(mate(3), mate(-2), false).delta, -20);
   assert.equal(gradeMove(mate(-3), cp(-500), false).delta, 5);
   assert.equal(gradeMove(cp(100), mate(2), false).delta, 5);
-  assert.equal(gradeMove(cp(100), mate(-2), false).delta, -10);
-  assert.equal(gradeMove(mate(3), cp(500), false).delta, -10);
+  assert.equal(gradeMove(cp(100), mate(-2), false).delta, -20);
+  assert.equal(gradeMove(mate(3), cp(500), false).delta, -20);
 });
 
-test("scores a timeout the same as an error", () => {
+test("keeps the fixed timeout penalty", () => {
   assert.deepEqual(timeout(), { outcome: "timeout", grade: "timeout", delta: -10, label: "Tiempo agotado" });
 });
 

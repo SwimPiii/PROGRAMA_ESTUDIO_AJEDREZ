@@ -10,13 +10,11 @@
   const candidateAnalysisMs = 15000;
   const moveAnalysisMs = 10000;
   const maxPositionAttempts = 8;
-  const maxAutomaticMoves = 16;
   let chess;
   let profile = null;
   let profileName = "";
   let session = null;
   let currentPosition = null;
-  let pendingContinuation = null;
   let lastReply = null;
   let selected = null;
   let solutions = [];
@@ -85,6 +83,7 @@
   function score(data) { return 1000 + data.events.reduce((sum, event) => sum + event.delta, 0); }
   function cloudKey(uid, id) { return `cloud:${uid}:${id}`; }
   function draftKey(uid, id) { return `ajedrez.cloud.draft.${uid}.${id}`; }
+  function lastMoveSettingKey(uid) { return `ajedrez.showLastMove.${uid}`; }
   function writeCloudDraft() {
     localStorage.setItem(draftKey(cloudUid, cloudId), JSON.stringify({
       info: cloudInfo, pending: cloudPending
@@ -295,6 +294,7 @@
       version: 1, userKey: key, events: loaded.events, sessions: loaded.sessions, resetAt: loaded.info.resetAt || null
     }, key));
     profileName = loaded.info.name;
+    $("show-last-move").checked = localStorage.getItem(lastMoveSettingKey(cloudUid)) === "true";
     $("cloud-profile-name").textContent = `Tu perfil: ${loaded.info.name}`;
     $("cloud-setup").hidden = true;
     $("cloud-choose").hidden = true;
@@ -434,7 +434,7 @@
         const piece = position[r][c];
         const square = document.createElement("button");
         square.type = "button";
-        square.className = `square ${(r + c) % 2 ? "dark" : "light"}${lastReply && (lastReply.from === coord || lastReply.to === coord) ? " last-move" : ""}${selected === coord ? " selected" : ""}`;
+        square.className = `square ${(r + c) % 2 ? "dark" : "light"}${lastReply && (phase === "analysis" || $("show-last-move").checked) && (lastReply.from === coord || lastReply.to === coord) ? " last-move" : ""}${selected === coord ? " selected" : ""}`;
         square.dataset.coord = coord;
         square.setAttribute("aria-label", coord + (piece ? ` ${piece.color === "w" ? "blanca" : "negra"} ${piece.type}` : " vacía"));
         if (piece) {
@@ -478,6 +478,16 @@
     }
   }
   $("black-bottom").addEventListener("change", renderBoard);
+  $("show-last-move").addEventListener("change", () => {
+    try {
+      localStorage.setItem(lastMoveSettingKey(cloudUid), String($("show-last-move").checked));
+      homeError.textContent = "";
+      renderBoard();
+    } catch (error) {
+      $("show-last-move").checked = !$("show-last-move").checked;
+      homeError.textContent = "No se pudo guardar la preferencia: " + errorText(error);
+    }
+  });
 
   function stopTimer() { clearInterval(timer); timer = null; }
   function showTime(seconds) { $("timer").textContent = `${String(Math.floor(seconds / 60)).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`; }
@@ -506,19 +516,17 @@
     row.append(dot, text, evaluation);
     return row;
   }
-  function finishExercise(result, played, evaluation, continuation = null, terminalReason = "") {
+  function finishExercise(result, played, evaluation) {
     if (phase !== "answering" && phase !== "evaluating") return;
     stopTimer();
     phase = "result";
-    const finished = !continuation;
-    if (finished) session.completed++;
+    session.completed++;
     const { outcome, delta, grade } = result;
-    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: finished, fen: currentPosition.fen, seen: currentPosition.seen, captureSquare: currentPosition.captureSquare };
-    if (finished) event.positionEvaluation = currentPosition.positionEvaluation;
+    const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: true, fen: currentPosition.fen, seen: currentPosition.seen, captureSquare: currentPosition.captureSquare, lastMove: currentPosition.lastMove, positionEvaluation: currentPosition.positionEvaluation };
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
     let summary = null;
-    if (finished && session.completed === session.total) {
+    if (session.completed === session.total) {
       summary = ChessTraining.summarizeSession(session, profile.events, score(profile), event.date);
       profile.sessions.push(summary);
       showSessionResult(summary);
@@ -532,14 +540,14 @@
     } catch (error) { cloudSaveError(error); }
     updateProfileSummary();
     $("result-title").textContent = outcome === "correct" ? "¡Correcto!" : outcome === "timeout" ? "Tiempo agotado" : "Error";
-    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. ${terminalReason ? terminalReason + " " : ""}Las valoraciones son desde el punto de vista de las blancas.`;
+    $("result-description").textContent = `${result.label} · ${signed(delta)} puntos. Las valoraciones son desde el punto de vista de las blancas.`;
     boardStatus.textContent = "Revisa las alternativas en el tablero.";
     const colors = ["#73d891", "#f1d45b", "#f3a056"];
     resultArrows = solutions.map((move, i) => ({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), color: colors[i] }));
     const rows = solutions.map((move, i) => resultLine(["Mejor opción", "Segunda opción", "Tercera opción"][i], `${move.san} · ${formatEval(ChessTraining.whiteScore(move.score, chess.turn()))}`, colors[i]));
     rows.push(resultLine(played ? `Tu jugada · ${played.san}` : "Tu jugada · sin respuesta", formatEval(ChessTraining.whiteScore(evaluation, chess.turn())), "#d8dfe0"));
     $("result-lines").replaceChildren(...rows);
-    if (finished) {
+    {
       const position = currentPosition.positionEvaluation;
       const heading = document.createElement("strong");
       heading.textContent = `Evaluación ${position.delta === 2 ? "correcta" : position.delta === 1 ? "parcialmente correcta" : "incorrecta"} · ${signed(position.delta)} ${position.delta === 2 ? "puntos" : "punto"}`;
@@ -549,19 +557,14 @@
       $("position-result").hidden = false;
     }
     $("next").textContent = session.completed >= session.total ? "Finalizar entrenamiento →" : "Siguiente ejercicio →";
-    $("next").hidden = !finished;
+    $("next").hidden = false;
     $("next").disabled = localPending;
-    $("open-analysis").hidden = !finished;
+    $("open-analysis").hidden = false;
     $("open-analysis").disabled = localPending;
     $("retry-save").hidden = !localPending;
     setBusy(false);
     renderBoard();
-    pendingContinuation = continuation ? { ...continuation, feedback: `${result.label} (${played.san}) · ${signed(delta)} puntos.` } : null;
-    if (readyForCloud) {
-      syncCloudPending().then(() => {
-        if (pendingContinuation) continueSequence();
-      }).catch(cloudSaveError);
-    }
+    if (readyForCloud) syncCloudPending().catch(cloudSaveError);
   }
   function showSessionResult(summary) {
     const box = $("session-result");
@@ -576,7 +579,6 @@
   $("retry-save").addEventListener("click", async () => {
     try {
       await syncCloudPending();
-      if (pendingContinuation) continueSequence();
     } catch (error) { cloudSaveError(error); }
   });
 
@@ -722,7 +724,9 @@
       tried.add(`${sourceKey}:${gameIndex}:${ply}`);
       for (let j = history.length; j > ply; j--) candidate.undo();
       if (candidate.game_over()) continue;
-      return { candidate, raw, captureSquare: ChessReview.captureSquare(history[ply - 1]) };
+      const previous = history[ply - 1];
+      return { candidate, raw, captureSquare: ChessReview.captureSquare(previous),
+        lastMove: previous ? { from: previous.from, to: previous.to } : null };
     }
     return null;
   }
@@ -776,7 +780,6 @@
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
-    pendingContinuation = null;
     $("open-analysis").hidden = true;
     $("next").hidden = true; $("result-lines").replaceChildren();
     $("position-choices").hidden = true;
@@ -801,7 +804,10 @@
           try {
             const found = await analyze(candidate.fen(), 3, candidateAnalysisMs, background);
             if (!ChessReview.isImmediateRecapture(review.captureSquare, found[0].uci)) {
-              prepared = { position: { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare }, found };
+              const previous = review.lastMove;
+              const lastMove = previous && /^[a-h][1-8]$/.test(previous.from) && /^[a-h][1-8]$/.test(previous.to)
+                ? { from: previous.from, to: previous.to } : null;
+              prepared = { position: { candidate, raw: review.pgn || "Partida original no disponible.", captureSquare: review.captureSquare, lastMove }, found };
               deepenPosition(prepared, controller.signal, background.engine);
               background.retained = true;
             }
@@ -827,7 +833,8 @@
       livePosition = prepared;
       if (session.completed + 1 >= session.total) cancelPrefetch();
       chess = position.candidate;
-      currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID(), decision: 1 };
+      currentPosition = { fen: chess.fen(), raw: position.raw, captureSquare: position.captureSquare, lastMove: position.lastMove, seen: ChessReview.seenBefore(profile.events, chess.fen()), exerciseId: crypto.randomUUID() };
+      lastReply = position.lastMove;
       $("seen-before").hidden = !currentPosition.seen;
       $("game-log").textContent = position.raw;
       $("black-bottom").checked = chess.turn() === "b";
@@ -866,92 +873,7 @@
     });
   }
   function updateExerciseLabel() {
-    $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total} · Decisión ${currentPosition.decision} de ${session.movesPerExercise}`;
-  }
-  async function continueSequence() {
-    phase = "preparing"; setBusy(true);
-    $("next").hidden = true;
-    if (pendingContinuation) {
-      const { moves, feedback, preparedSolutions, automatic } = pendingContinuation;
-      for (const move of moves) chess.move({ from: move.from, to: move.to, promotion: move.promotion });
-      const reply = moves[moves.length - 1];
-      pendingContinuation = null;
-      lastReply = { from: reply.from, to: reply.to, san: reply.san, feedback: feedback + (automatic.length ? ` Jugada${automatic.length === 1 ? "" : "s"} automática${automatic.length === 1 ? "" : "s"}: ${automatic.join(", ")} (sin puntuar).` : "") };
-      currentPosition.decision++;
-      currentPosition.fen = chess.fen();
-      currentPosition.captureSquare = ChessReview.captureSquare(reply);
-      currentPosition.seen = ChessReview.seenBefore(profile.events, currentPosition.fen);
-      $("seen-before").hidden = !currentPosition.seen;
-      updateExerciseLabel();
-      resultArrows = [];
-      renderBoard();
-      boardStatus.textContent = `Stockfish respondió ${reply.san}. Analizando tu siguiente decisión…`;
-      solutions = preparedSolutions;
-    } else boardStatus.textContent = "Analizando tu siguiente decisión…";
-    try {
-      if (!solutions) solutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
-      phase = "answering";
-      remaining = session.seconds;
-      $("result-title").textContent = "Tu turno";
-      $("result-description").textContent = lastReply ? `${lastReply.feedback} Stockfish respondió ${lastReply.san}. Elige tu siguiente jugada.` : "Selecciona la pieza y después su casilla de destino.";
-      $("result-lines").replaceChildren();
-      boardStatus.textContent = `${lastReply ? `Stockfish respondió ${lastReply.san}. ` : ""}Juegan ${chess.turn() === "w" ? "blancas" : "negras"}.`;
-      startTimer();
-    } catch (error) {
-      phase = "turn-error";
-      $("result-title").textContent = "No se pudo analizar";
-      $("result-description").textContent = errorText(error);
-      boardStatus.textContent = "Reintenta el análisis para continuar la secuencia.";
-      $("next").textContent = "Reintentar análisis";
-      $("next").hidden = false;
-    } finally { setBusy(false); }
-  }
-  async function prepareContinuation(move) {
-    const moves = [];
-    const automatic = [];
-    function apply(input) {
-      const played = chess.move(input);
-      if (!played) throw new Error("No se pudo aplicar una jugada de la secuencia.");
-      moves.push(played);
-      return played;
-    }
-    function applyEngineMove(engineMove) {
-      return apply({ from: engineMove.uci.slice(0, 2), to: engineMove.uci.slice(2, 4), promotion: engineMove.uci[4] });
-    }
-    try {
-      apply({ from: move.from, to: move.to, promotion: move.promotion });
-      while (true) {
-        boardStatus.textContent = automatic.length ? "Resolviendo jugadas automáticas y analizando la continuación…" : "¡Correcto! Stockfish está preparando la respuesta del rival…";
-        const reply = applyEngineMove((await analyze(chess.fen(), 1, candidateAnalysisMs))[0]);
-        if (chess.game_over()) {
-          return { terminalReason: chess.in_checkmate() ? "La respuesta del rival terminó la partida en jaque mate." : "La respuesta del rival terminó la partida en tablas." };
-        }
-        const forced = ChessReview.onlyPlayableMove(chess);
-        if (forced) {
-          automatic.push(apply({ from: forced.from, to: forced.to, promotion: forced.promotion }).san);
-          if (chess.game_over()) {
-            return { terminalReason: chess.in_checkmate() ? "Una jugada automática terminó la partida en jaque mate." : "Una jugada automática terminó la partida en tablas." };
-          }
-          if (automatic.length >= maxAutomaticMoves) {
-            return { terminalReason: "La secuencia terminó tras varias jugadas automáticas." };
-          }
-          continue;
-        }
-        const preparedSolutions = await analyze(chess.fen(), 3, candidateAnalysisMs);
-        if (!ChessReview.isImmediateRecapture(ChessReview.captureSquare(reply), preparedSolutions[0].uci)) {
-          return { continuation: { moves, preparedSolutions, automatic } };
-        }
-        automatic.push(applyEngineMove(preparedSolutions[0]).san);
-        if (chess.game_over()) {
-          return { terminalReason: chess.in_checkmate() ? "Una jugada automática terminó la partida en jaque mate." : "Una jugada automática terminó la partida en tablas." };
-        }
-        if (automatic.length >= maxAutomaticMoves) {
-          return { terminalReason: "La secuencia terminó tras varias jugadas automáticas." };
-        }
-      }
-    } finally {
-      for (let i = 0; i < moves.length; i++) chess.undo();
-    }
+    $("exercise-label").textContent = `Ejercicio ${session.completed + 1} de ${session.total}`;
   }
   function stopAnalysis() {
     clearTimeout(analysisGuard);
@@ -1141,18 +1063,7 @@
       }
       const isBest = solutions[0].uci === move.from + move.to + (move.promotion || "");
       const result = ChessTraining.gradeMove(solutions[0].score, evaluation, isBest);
-      let continuation = null;
-      let terminalReason = "";
-      if (result.outcome === "correct" && currentPosition.decision < session.movesPerExercise) {
-        if (isMate || isDraw) {
-          terminalReason = isMate ? "La partida terminó en jaque mate." : "La partida terminó en tablas.";
-        } else {
-          const prepared = await prepareContinuation(move);
-          continuation = prepared.continuation || null;
-          terminalReason = prepared.terminalReason || "";
-        }
-      }
-      finishExercise(result, move, evaluation, continuation, terminalReason);
+      finishExercise(result, move, evaluation);
     } catch (error) {
       phase = "answering";
       boardStatus.textContent = "No se pudo valorar la jugada: " + errorText(error) + ". Inténtalo de nuevo.";
@@ -1168,14 +1079,13 @@
       catalog = await ChessCloud.catalogInfo(cloudUid);
       dbStatus.textContent = `Base compartida · ${catalog.counts.reduce((sum, count) => sum + count, 0)} partidas.`;
       if (typeof window.Chess !== "function") throw new Error("La biblioteca de ajedrez aún no está disponible.");
-      const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value), movesPerExercise = Number($("moves-per-exercise").value);
+      const seconds = Number($("timer-input").value), total = Number($("puzzle-count").value);
       const side = $("side").value;
       if (!Number.isInteger(seconds) || seconds < 5 || seconds > 3600) throw new Error("El tiempo debe estar entre 5 y 3600 segundos.");
       if (!Number.isInteger(total) || total < 1 || total > 500) throw new Error("El número de ejercicios debe estar entre 1 y 500.");
-      if (!Number.isInteger(movesPerExercise) || movesPerExercise < 1 || movesPerExercise > 50) throw new Error("Las decisiones por ejercicio deben estar entre 1 y 50.");
       if (!["random", "w", "b"].includes(side)) throw new Error("Elige un color válido.");
       const range = getRange();
-      session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, movesPerExercise, completed: 0 };
+      session = { id: crypto.randomUUID(), startedAt: new Date().toISOString(), seconds, total, side, range, completed: 0 };
       $("active-user").textContent = profileName;
       $("home").hidden = true; $("training").hidden = false;
       showTime(seconds);
@@ -1184,8 +1094,7 @@
     finally { $("start").disabled = resetting || localPending || cloudBusy || !cloudUid || !cloudId || !profile; }
   });
   $("next").addEventListener("click", () => {
-    if (phase === "turn-error") continueSequence();
-    else if (session.completed >= session.total) {
+    if (session.completed >= session.total) {
       cancelPrefetch();
       phase = "home"; $("training").hidden = true; $("home").hidden = false;
     } else nextExercise();
