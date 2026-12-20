@@ -26,6 +26,8 @@ async function setup(overrides = {}, environment = {}) {
     signOut: async () => {},
     accountProfile: async () => "profile",
     load: async () => ({ info: { name: "Prueba", revision: 1, generation: "g" }, events: [], sessions: [] }),
+    publishRanking: async () => {},
+    ranking: async () => [],
     catalogInfo: async () => { throw new Error("Catálogo no disponible"); },
     ...overrides
   };
@@ -93,6 +95,67 @@ test("a signed-in account without a profile keeps training setup hidden", async 
   assert.equal(elements.get("training-setup").hidden, true);
 });
 
+test("publishes existing scores and shows separate rankings with shared places for ties", async () => {
+  const published = [];
+  const { elements, click } = await setup({
+    load: async () => ({ info: { name: "Prueba", revision: 1, generation: "g" },
+      events: [{ id: "e", date: "2026-01-01", delta: 12,
+        positionEvaluation: { choice: "white", actual: "white", delta: 2, score: { type: "cp", value: 80 } } }], sessions: [] }),
+    publishRanking: async (...args) => published.push(args),
+    ranking: async () => [
+      { uid: "u1", name: "Ana", moveScore: 1012, positionScore: 2 },
+      { uid: "u2", name: "Luis", moveScore: 1020, positionScore: 2 },
+      { uid: "u3", name: "Eva", moveScore: 1000, positionScore: 4 }
+    ]
+  });
+  await click("cloud-sign-in");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(published.length, 1);
+  assert.deepEqual(published[0].slice(3), [1012, 2]);
+  elements.get("ranking-panel").open = true;
+  elements.get("ranking-panel").listeners.toggle();
+  await new Promise(resolve => setImmediate(resolve));
+  const list = id => elements.get(id).children.map(row => row.children.map(child => child.textContent).join(" "));
+  assert.deepEqual(list("ranking-moves"), ["1. Luis 1020 pts", "2. Ana 1012 pts", "3. Eva 1000 pts"]);
+  assert.deepEqual(list("ranking-evaluations"), ["1. Eva 4 pts", "2. Ana 2 pts", "2. Luis 2 pts"]);
+  await click("cloud-sign-out");
+  assert.deepEqual(elements.get("ranking-moves").children, []);
+});
+
+test("reports a ranking failure without blocking training and retries it", async () => {
+  let fails = true;
+  const { elements, click } = await setup({
+    publishRanking: async () => { if (fails) throw new Error("Sin conexión"); }
+  });
+  await click("cloud-sign-in");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(elements.get("ranking-sync-status").textContent, /Sin conexión/);
+  assert.equal(elements.get("start").disabled, false);
+  fails = false;
+  elements.get("ranking-panel").open = true;
+  await click("ranking-refresh");
+  assert.equal(elements.get("ranking-sync-status").textContent, "");
+  assert.match(elements.get("ranking-list-status").textContent, /no hay jugadores/);
+});
+
+test("updates the ranking after resetting statistics", async () => {
+  const { webcrypto } = require("node:crypto");
+  const published = [];
+  const { click } = await setup({
+    load: async () => ({ info: { name: "Prueba", revision: 1, generation: "g" },
+      events: [{ id: "e", date: "2026-01-01", delta: 12 }], sessions: [] }),
+    reset: async (uid, id, info, resetAt, operationId) => ({ ...info, revision: 2, generation: operationId, resetAt }),
+    publishRanking: async (...args) => published.push(args)
+  }, { crypto: webcrypto });
+  await click("cloud-sign-in");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(published.at(-1).slice(3), [1012, 0]);
+  await click("reset-profile");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(published.at(-1).slice(3), [1000, 0]);
+  assert.equal(published.at(-1)[2].revision, 2);
+});
+
 test("stores the last-move preference per account in this browser and reports storage errors", async () => {
   const values = new Map();
   const localStorage = {
@@ -122,6 +185,7 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   const { webcrypto } = require("node:crypto");
   let intervals = 0;
   const saved = [];
+  const published = [];
   class Chess {
     load_pgn() { return true; }
     moves() { return ["e4"]; }
@@ -160,7 +224,8 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   const { elements, click } = await setup({
     catalogInfo: async () => ({ version: "v", counts: [1] }),
     catalogBlock: async () => "game",
-    saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; }
+    saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; },
+    publishRanking: async (...args) => published.push(args)
   }, environment);
   for (const [id, value] of Object.entries({ "timer-input": "120", "puzzle-count": "1", side: "w" })) {
     elements.get(id).value = value;
@@ -194,6 +259,8 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   assert.equal(saved[0].positionEvaluation.choice, "white");
   assert.equal(saved[0].positionEvaluation.actual, "equal");
   assert.equal(saved[0].positionEvaluation.delta, -1);
+  assert.deepEqual(published.at(-1).slice(3), [1012, 0]);
+  assert.equal(published.at(-1)[2].revision, 2);
 });
 
 test("prefetches while playing, retains dynamic reviews and displays Black's evaluations from White's side", async () => {

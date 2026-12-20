@@ -72,6 +72,17 @@
         <div class="database"><div><strong>Base de partidas</strong><p id="db-status" role="status">Inicia sesión para usar la base compartida.</p></div></div>
         <p id="sync-status" class="hint" role="status">Inicia sesión para guardar tu progreso en Firebase.</p>
         <div id="profile-summary" class="profile-summary" aria-live="polite"></div>
+        <details id="ranking-panel">
+          <summary>Ver ranking de jugadores</summary>
+          <p class="hint">Los usuarios con sesión pueden ver los nombres y puntuaciones. Cada jugador aparece al entrar en la aplicación actualizada.</p>
+          <p id="ranking-sync-status" class="hint" role="status"></p>
+          <p id="ranking-list-status" class="hint" role="status"></p>
+          <div class="rankings">
+            <section><h3>Puntos de jugadas</h3><ol id="ranking-moves" class="ranking-list"></ol></section>
+            <section><h3>Puntos de evaluación</h3><ol id="ranking-evaluations" class="ranking-list"></ol></section>
+          </div>
+          <button id="ranking-refresh" class="button secondary wide" type="button">Actualizar ranking</button>
+        </details>
         <button id="reset-profile" class="button secondary reset-button" type="button" disabled>Reiniciar estadísticas</button>
         <details id="history" hidden><summary>Ver historial por día</summary><div id="history-list" class="history-list"></div></details>
         <details id="session-history" hidden><summary>Ver evolución de entrenamientos</summary><p class="hint">Porcentaje de aciertos en las últimas 20 sesiones terminadas.</p><svg id="session-chart" class="session-chart" viewBox="0 0 360 150" role="img" aria-label="Evolución del porcentaje de aciertos"></svg><div id="session-list" class="session-list"></div></details>

@@ -38,6 +38,12 @@ input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visi
 .primary:hover{background:#e5f6a8}
 .wide{width:100%;display:flex;justify-content:space-between;align-items:center;margin-top:20px}
 .profile-summary{color:var(--muted);font-size:.86rem;margin-top:16px}
+.rankings{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.rankings h3{font-size:.85rem;color:var(--text);margin:14px 0 6px}
+.ranking-list{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.ranking-list li{display:flex;justify-content:space-between;gap:8px;align-items:baseline;background:#17211e;border:1px solid var(--line);border-radius:8px;padding:8px}
+.ranking-list span{overflow-wrap:anywhere;min-width:0}
+.ranking-list strong{color:var(--accent);white-space:nowrap}
 .reset-button{margin-top:10px;font-size:.78rem}
 .history-list{display:grid;gap:6px;margin-top:12px}
 .history-list div{display:flex;justify-content:space-between;gap:10px}
@@ -94,4 +100,5 @@ details{border-top:1px solid var(--line);margin-top:24px;padding-top:15px;color:
 summary{cursor:pointer}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:250px;overflow:auto;font-size:.75rem}
 @media(max-width:760px){.shell{width:calc(100% - 24px)}.topbar{min-height:72px}.topbar>.eyebrow{display:none}.home{grid-template-columns:1fr;gap:24px;padding-top:30px}.intro{padding:0}.intro h1{font-size:3.4rem;margin:12px 0}.setup{padding:20px}.training-heading{padding:25px 0 16px}.training-layout{grid-template-columns:1fr}.board-card,.result-card{padding:15px}.result-card{margin-top:0}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:500px){.rankings{grid-template-columns:1fr}}
 @media(max-width:360px){.database,.connection{align-items:flex-start;flex-direction:column}.fields{grid-template-columns:1fr}.fields label{margin-top:12px}.stats strong{font-size:.95rem}}

@@ -133,6 +133,35 @@ test("reset starts a new history and rejects stale decisions", async () => {
   await assert.rejects(cloud.saveDecision("owner", id, expected, { id: crypto.randomUUID() }, null), /otro dispositivo/);
 });
 
+test("publishes each account's current scores and rejects stale rankings after changes or reset", async () => {
+  const { cloud, docs } = fakeSdk();
+  await cloud.signIn("owner", "password");
+  const id = await cloud.create("owner", "Jugadora", { events: [], sessions: [], resetAt: null });
+  const initial = (await cloud.load("owner", id)).info;
+  await cloud.publishRanking("owner", id, initial, 1000, 0);
+  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0 }]);
+  const event = { id: crypto.randomUUID(), delta: 12 };
+  const saved = await cloud.saveDecision("owner", id, initial, event, null);
+  await assert.rejects(cloud.publishRanking("owner", id, initial, 1000, 0), /otro dispositivo/);
+  await cloud.publishRanking("owner", id, saved, 1012, 2);
+  const reset = await cloud.reset("owner", id, saved, "2026-01-01T00:00:00.000Z", crypto.randomUUID());
+  await assert.rejects(cloud.publishRanking("owner", id, saved, 1012, 2), /otro dispositivo/);
+  await cloud.publishRanking("owner", id, reset, 1000, 0);
+  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0 }]);
+  assert.equal(docs.get("ranking/owner").generation, reset.generation);
+  await cloud.signIn("other", "password");
+  await assert.rejects(cloud.publishRanking("owner", id, reset, 1000, 0), /sesión ha cambiado/);
+  assert.equal((await cloud.ranking("other"))[0].name, "Jugadora");
+  await assert.rejects(cloud.publishRanking("other", id, reset, 1000, -1), /no son válidas/);
+});
+
+test("reports invalid ranking documents instead of displaying incorrect scores", async () => {
+  const { cloud, docs } = fakeSdk();
+  await cloud.signIn("owner", "password");
+  docs.set("ranking/bad", { name: "Jugador", moveScore: 1000, positionScore: -1 });
+  await assert.rejects(cloud.ranking("owner"), /datos inválidos/);
+});
+
 test("failed imports are not presented as completed profiles", async () => {
   const { cloud, flags } = fakeSdk();
   await cloud.signIn("owner", "password");

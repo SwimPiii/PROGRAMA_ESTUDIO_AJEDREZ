@@ -215,6 +215,47 @@
     });
   }
 
+  async function publishRanking(uid, id, expected, moveScore, positionScore) {
+    if (!Number.isSafeInteger(moveScore) || !Number.isSafeInteger(positionScore) || positionScore < 0) {
+      throw new Error("Las puntuaciones del ranking no son válidas.");
+    }
+    const client = await connect();
+    requireUser(client, uid);
+    const profile = refs(client, uid, id).profile;
+    const ranking = client.dbSdk.doc(client.db, "ranking", uid);
+    return client.dbSdk.runTransaction(client.db, async transaction => {
+      const metadata = await transaction.get(profile);
+      if (!metadata.exists()) throw new Error("El perfil ya no existe en la nube.");
+      const current = metadata.data();
+      if (current.status !== "ready" || current.generation !== expected.generation ||
+          current.revision !== expected.revision) {
+        throw new Error("El perfil ha cambiado en otro dispositivo. Recarga el perfil antes de actualizar el ranking.");
+      }
+      if (typeof current.name !== "string" || !current.name.trim()) {
+        throw new Error("El perfil no tiene un nombre válido para el ranking.");
+      }
+      transaction.set(ranking, {
+        profileId: id, name: current.name, generation: current.generation,
+        revision: current.revision, moveScore, positionScore
+      });
+    });
+  }
+
+  async function ranking(uid) {
+    const client = await connect();
+    requireUser(client, uid);
+    const snapshot = await client.dbSdk.getDocsFromServer(client.dbSdk.collection(client.db, "ranking"));
+    return snapshot.docs.map(item => {
+      const data = item.data();
+      if (typeof data.name !== "string" || !data.name.trim() ||
+          !Number.isSafeInteger(data.moveScore) || !Number.isSafeInteger(data.positionScore) ||
+          data.positionScore < 0) {
+        throw new Error("Hay una entrada del ranking con datos inválidos.");
+      }
+      return { uid: item.id, name: data.name, moveScore: data.moveScore, positionScore: data.positionScore };
+    });
+  }
+
   async function catalogAdmin(uid) {
     const client = await connect();
     requireUser(client, uid);
@@ -276,7 +317,7 @@
     await batch.commit();
   }
 
-  return { signIn, signOut, currentUser, list, accountProfile, bindProfile, load, create, saveDecision, reset,
+  return { signIn, signOut, currentUser, list, accountProfile, bindProfile, load, create, saveDecision, reset, publishRanking, ranking,
     catalogAdmin, catalogInfo, catalogBlock, uploadCatalogBlocks, catalogVersionPublished, publishCatalog };
   }
   if (typeof module !== "undefined" && module.exports) module.exports = createCloud;

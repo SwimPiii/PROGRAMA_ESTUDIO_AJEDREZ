@@ -37,6 +37,8 @@
   let cloudInfo = null;
   let cloudPending = null;
   let cloudBusy = false;
+  let rankingWriteId = 0;
+  let rankingReadId = 0;
   let catalog = null;
   let prefetch = null;
   let livePosition = null;
@@ -118,6 +120,7 @@
       $("cloud-status").textContent = "";
       updateProfileSummary();
       setBusy(false);
+      publishCurrentRanking();
     } finally {
       setCloudBusy(false);
     }
@@ -162,6 +165,62 @@
   function percent(session) { return Math.round(session.correct * 100 / session.total); }
   function signed(value) { return `${value > 0 ? "+" : ""}${value}`; }
   function countLabel(value, singular, plural) { return `${value} ${value === 1 ? singular : plural}`; }
+  function renderRanking(entries, field, target) {
+    const sorted = [...entries].sort((a, b) => b[field] - a[field] ||
+      a.name.localeCompare(b.name, "es") || a.uid.localeCompare(b.uid));
+    let place = 0;
+    target.replaceChildren(...sorted.map((entry, index) => {
+      if (!index || entry[field] !== sorted[index - 1][field]) place = index + 1;
+      const row = document.createElement("li");
+      const name = document.createElement("span"); name.textContent = `${place}. ${entry.name}`;
+      const points = document.createElement("strong"); points.textContent = `${entry[field]} pts`;
+      row.append(name, points);
+      return row;
+    }));
+  }
+  async function loadRanking() {
+    if (!cloudUid || !cloudId || !profile) return;
+    const uid = cloudUid;
+    const request = ++rankingReadId;
+    $("ranking-list-status").textContent = "Cargando ranking…";
+    try {
+      const entries = await ChessCloud.ranking(uid);
+      if (request !== rankingReadId || cloudUid !== uid || !profile) return;
+      renderRanking(entries, "moveScore", $("ranking-moves"));
+      renderRanking(entries, "positionScore", $("ranking-evaluations"));
+      $("ranking-list-status").textContent = entries.length ? "" : "Todavía no hay jugadores en el ranking.";
+    } catch (error) {
+      if (request === rankingReadId && cloudUid === uid) {
+        $("ranking-list-status").textContent = "No se pudo cargar el ranking: " + errorText(error);
+      }
+    }
+  }
+  async function publishCurrentRanking() {
+    if (!cloudUid || !cloudId || !cloudInfo || !profile || localPending) return false;
+    const uid = cloudUid, id = cloudId, info = cloudInfo;
+    const request = ++rankingWriteId;
+    const current = () => request === rankingWriteId && cloudUid === uid && cloudId === id &&
+      cloudInfo && cloudInfo.revision === info.revision && cloudInfo.generation === info.generation && !localPending;
+    $("ranking-sync-status").textContent = "Actualizando tu puntuación en el ranking…";
+    try {
+      await ChessCloud.publishRanking(uid, id, info, score(profile), ChessTraining.positionScore(profile.events));
+      if (!current()) return false;
+      $("ranking-sync-status").textContent = "";
+      if ($("ranking-panel").open) await loadRanking();
+      return true;
+    } catch (error) {
+      if (current()) $("ranking-sync-status").textContent = "No se ha actualizado tu puntuación en el ranking: " + errorText(error) + ". Puedes reintentarlo.";
+      return false;
+    }
+  }
+  $("ranking-panel").addEventListener("toggle", () => {
+    if ($("ranking-panel").open) loadRanking();
+  });
+  $("ranking-refresh").addEventListener("click", async () => {
+    if (localPending) $("ranking-sync-status").textContent = "Sincroniza primero tu progreso pendiente para actualizar tu puntuación.";
+    const updated = !localPending && await publishCurrentRanking();
+    if (!updated && $("ranking-panel").open) await loadRanking();
+  });
   function renderSessionHistory(sessions) {
     $("session-history").hidden = !sessions.length;
     const list = [...sessions].sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
@@ -306,6 +365,7 @@
       : "";
     $("cloud-status").textContent = syncStatus.textContent;
     updateProfileSummary();
+    if (!localPending) publishCurrentRanking();
   }
   async function enterCloudAccount(uid) {
     cloudUid = uid;
@@ -411,6 +471,13 @@
       profile = null;
       profileName = "";
       catalog = null;
+      rankingWriteId++;
+      rankingReadId++;
+      $("ranking-panel").open = false;
+      $("ranking-moves").replaceChildren();
+      $("ranking-evaluations").replaceChildren();
+      $("ranking-sync-status").textContent = "";
+      $("ranking-list-status").textContent = "";
       dbStatus.textContent = "Inicia sesión para usar la base compartida.";
       $("cloud-account").hidden = true;
       $("cloud-login").hidden = false;
