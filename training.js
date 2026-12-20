@@ -100,6 +100,15 @@
       sessions: profile.sessions.filter(session => Date.parse(session.date) > cutoff)
     };
   }
+  function exerciseCount(events) {
+    const completed = new Set();
+    let legacy = 0;
+    for (const event of events) {
+      if (!event.exerciseId) legacy++;
+      else if (event.exerciseEnd) completed.add(event.exerciseId);
+    }
+    return legacy + completed.size;
+  }
   function resetProfile(profile, now) {
     let latest = profile.resetAt ? Date.parse(profile.resetAt) : 0;
     for (const item of [...profile.events, ...profile.sessions]) latest = Math.max(latest, Date.parse(item.date));
@@ -138,7 +147,7 @@
     }
     return summary;
   }
-  const api = { positionLabels, engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession };
+  const api = { positionLabels, engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, exerciseCount, resetProfile, eventDate, summarizeSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

@@ -138,21 +138,29 @@ test("publishes each account's current scores and rejects stale rankings after c
   await cloud.signIn("owner", "password");
   const id = await cloud.create("owner", "Jugadora", { events: [], sessions: [], resetAt: null });
   const initial = (await cloud.load("owner", id)).info;
-  await cloud.publishRanking("owner", id, initial, 1000, 0);
-  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0 }]);
+  await cloud.publishRanking("owner", id, initial, 1000, 0, 0);
+  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0, exerciseCount: 0 }]);
   const event = { id: crypto.randomUUID(), delta: 12 };
   const saved = await cloud.saveDecision("owner", id, initial, event, null);
-  await assert.rejects(cloud.publishRanking("owner", id, initial, 1000, 0), /otro dispositivo/);
-  await cloud.publishRanking("owner", id, saved, 1012, 2);
+  await assert.rejects(cloud.publishRanking("owner", id, initial, 1000, 0, 0), /otro dispositivo/);
+  await cloud.publishRanking("owner", id, saved, 1012, 2, 1);
   const reset = await cloud.reset("owner", id, saved, "2026-01-01T00:00:00.000Z", crypto.randomUUID());
-  await assert.rejects(cloud.publishRanking("owner", id, saved, 1012, 2), /otro dispositivo/);
-  await cloud.publishRanking("owner", id, reset, 1000, 0);
-  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0 }]);
+  await assert.rejects(cloud.publishRanking("owner", id, saved, 1012, 2, 1), /otro dispositivo/);
+  await cloud.publishRanking("owner", id, reset, 1000, 0, 0);
+  assert.deepEqual(await cloud.ranking("owner"), [{ uid: "owner", name: "Jugadora", moveScore: 1000, positionScore: 0, exerciseCount: 0 }]);
   assert.equal(docs.get("ranking/owner").generation, reset.generation);
   await cloud.signIn("other", "password");
-  await assert.rejects(cloud.publishRanking("owner", id, reset, 1000, 0), /sesión ha cambiado/);
+  await assert.rejects(cloud.publishRanking("owner", id, reset, 1000, 0, 0), /sesión ha cambiado/);
   assert.equal((await cloud.ranking("other"))[0].name, "Jugadora");
-  await assert.rejects(cloud.publishRanking("other", id, reset, 1000, -1), /no son válidas/);
+  await assert.rejects(cloud.publishRanking("other", id, reset, 1000, -1, 0), /no son válidas/);
+  await assert.rejects(cloud.publishRanking("other", id, reset, 1000, 0, -1), /no son válidas/);
+});
+
+test("reads old ranking entries without inventing their exercise count", async () => {
+  const { cloud, docs } = fakeSdk();
+  await cloud.signIn("owner", "password");
+  docs.set("ranking/other", { name: "Ana", moveScore: 1000, positionScore: 0 });
+  assert.equal((await cloud.ranking("owner"))[0].exerciseCount, null);
 });
 
 test("reports invalid ranking documents instead of displaying incorrect scores", async () => {

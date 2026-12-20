@@ -173,7 +173,9 @@
       if (!index || entry[field] !== sorted[index - 1][field]) place = index + 1;
       const row = document.createElement("li");
       const name = document.createElement("span"); name.textContent = `${place}. ${entry.name}`;
-      const points = document.createElement("strong"); points.textContent = `${entry[field]} pts`;
+      const points = document.createElement("strong");
+      const exercises = entry.exerciseCount === null ? "ejercicios: pendiente" : countLabel(entry.exerciseCount, "ejercicio", "ejercicios");
+      points.textContent = `${entry[field]} pts · ${exercises}`;
       row.append(name, points);
       return row;
     }));
@@ -203,7 +205,7 @@
       cloudInfo && cloudInfo.revision === info.revision && cloudInfo.generation === info.generation && !localPending;
     $("ranking-sync-status").textContent = "Actualizando tu puntuación en el ranking…";
     try {
-      await ChessCloud.publishRanking(uid, id, info, score(profile), ChessTraining.positionScore(profile.events));
+      await ChessCloud.publishRanking(uid, id, info, score(profile), ChessTraining.positionScore(profile.events), ChessTraining.exerciseCount(profile.events));
       if (!current()) return false;
       $("ranking-sync-status").textContent = "";
       if ($("ranking-panel").open) await loadRanking();

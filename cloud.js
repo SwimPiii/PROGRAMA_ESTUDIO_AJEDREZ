@@ -215,8 +215,9 @@
     });
   }
 
-  async function publishRanking(uid, id, expected, moveScore, positionScore) {
-    if (!Number.isSafeInteger(moveScore) || !Number.isSafeInteger(positionScore) || positionScore < 0) {
+  async function publishRanking(uid, id, expected, moveScore, positionScore, exerciseCount) {
+    if (!Number.isSafeInteger(moveScore) || !Number.isSafeInteger(positionScore) || positionScore < 0 ||
+        !Number.isSafeInteger(exerciseCount) || exerciseCount < 0) {
       throw new Error("Las puntuaciones del ranking no son válidas.");
     }
     const client = await connect();
@@ -236,7 +237,7 @@
       }
       transaction.set(ranking, {
         profileId: id, name: current.name, generation: current.generation,
-        revision: current.revision, moveScore, positionScore
+        revision: current.revision, moveScore, positionScore, exerciseCount
       });
     });
   }
@@ -249,10 +250,12 @@
       const data = item.data();
       if (typeof data.name !== "string" || !data.name.trim() ||
           !Number.isSafeInteger(data.moveScore) || !Number.isSafeInteger(data.positionScore) ||
-          data.positionScore < 0) {
+          data.positionScore < 0 ||
+          (data.exerciseCount !== undefined && (!Number.isSafeInteger(data.exerciseCount) || data.exerciseCount < 0))) {
         throw new Error("Hay una entrada del ranking con datos inválidos.");
       }
-      return { uid: item.id, name: data.name, moveScore: data.moveScore, positionScore: data.positionScore };
+      return { uid: item.id, name: data.name, moveScore: data.moveScore, positionScore: data.positionScore,
+        exerciseCount: data.exerciseCount ?? null };
     });
   }
 

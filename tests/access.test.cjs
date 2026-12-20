@@ -103,21 +103,21 @@ test("publishes existing scores and shows separate rankings with shared places f
         positionEvaluation: { choice: "white", actual: "white", delta: 2, score: { type: "cp", value: 80 } } }], sessions: [] }),
     publishRanking: async (...args) => published.push(args),
     ranking: async () => [
-      { uid: "u1", name: "Ana", moveScore: 1012, positionScore: 2 },
-      { uid: "u2", name: "Luis", moveScore: 1020, positionScore: 2 },
-      { uid: "u3", name: "Eva", moveScore: 1000, positionScore: 4 }
+      { uid: "u1", name: "Ana", moveScore: 1012, positionScore: 2, exerciseCount: 1 },
+      { uid: "u2", name: "Luis", moveScore: 1020, positionScore: 2, exerciseCount: null },
+      { uid: "u3", name: "Eva", moveScore: 1000, positionScore: 4, exerciseCount: 8 }
     ]
   });
   await click("cloud-sign-in");
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(published.length, 1);
-  assert.deepEqual(published[0].slice(3), [1012, 2]);
+  assert.deepEqual(published[0].slice(3), [1012, 2, 1]);
   elements.get("ranking-panel").open = true;
   elements.get("ranking-panel").listeners.toggle();
   await new Promise(resolve => setImmediate(resolve));
   const list = id => elements.get(id).children.map(row => row.children.map(child => child.textContent).join(" "));
-  assert.deepEqual(list("ranking-moves"), ["1. Luis 1020 pts", "2. Ana 1012 pts", "3. Eva 1000 pts"]);
-  assert.deepEqual(list("ranking-evaluations"), ["1. Eva 4 pts", "2. Ana 2 pts", "2. Luis 2 pts"]);
+  assert.deepEqual(list("ranking-moves"), ["1. Luis 1020 pts · ejercicios: pendiente", "2. Ana 1012 pts · 1 ejercicio", "3. Eva 1000 pts · 8 ejercicios"]);
+  assert.deepEqual(list("ranking-evaluations"), ["1. Eva 4 pts · 8 ejercicios", "2. Ana 2 pts · 1 ejercicio", "2. Luis 2 pts · ejercicios: pendiente"]);
   await click("cloud-sign-out");
   assert.deepEqual(elements.get("ranking-moves").children, []);
 });
@@ -149,10 +149,10 @@ test("updates the ranking after resetting statistics", async () => {
   }, { crypto: webcrypto });
   await click("cloud-sign-in");
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(published.at(-1).slice(3), [1012, 0]);
+  assert.deepEqual(published.at(-1).slice(3), [1012, 0, 1]);
   await click("reset-profile");
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(published.at(-1).slice(3), [1000, 0]);
+  assert.deepEqual(published.at(-1).slice(3), [1000, 0, 0]);
   assert.equal(published.at(-1)[2].revision, 2);
 });
 
@@ -259,7 +259,7 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   assert.equal(saved[0].positionEvaluation.choice, "white");
   assert.equal(saved[0].positionEvaluation.actual, "equal");
   assert.equal(saved[0].positionEvaluation.delta, -1);
-  assert.deepEqual(published.at(-1).slice(3), [1012, 0]);
+  assert.deepEqual(published.at(-1).slice(3), [1012, 0, 1]);
   assert.equal(published.at(-1)[2].revision, 2);
 });
 

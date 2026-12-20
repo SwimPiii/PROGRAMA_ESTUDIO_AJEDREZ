@@ -43,7 +43,7 @@ input:focus-visible,select:focus-visible,button:focus-visible,.square:focus-visi
 .ranking-list{list-style:none;padding:0;margin:0;display:grid;gap:6px}
 .ranking-list li{display:flex;justify-content:space-between;gap:8px;align-items:baseline;background:#17211e;border:1px solid var(--line);border-radius:8px;padding:8px}
 .ranking-list span{overflow-wrap:anywhere;min-width:0}
-.ranking-list strong{color:var(--accent);white-space:nowrap}
+.ranking-list strong{color:var(--accent);text-align:right}
 .reset-button{margin-top:10px;font-size:.78rem}
 .history-list{display:grid;gap:6px;margin-top:12px}
 .history-list div{display:flex;justify-content:space-between;gap:10px}

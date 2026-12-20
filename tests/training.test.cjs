@@ -1,8 +1,15 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, resetProfile, eventDate, summarizeSession } = require("../training.js");
+const { engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, exerciseCount, resetProfile, eventDate, summarizeSession } = require("../training.js");
 const cp = value => ({ type: "cp", value });
 const mate = value => ({ type: "mate", value });
+
+test("counts completed exercises, not decisions within older sequences or incomplete exercises", () => {
+  const events = [{ id: "legacy" }, { exerciseId: "a" }, { exerciseId: "a", exerciseEnd: true },
+    { exerciseId: "b" }, { exerciseId: "c", exerciseEnd: true }, { exerciseId: "c", exerciseEnd: true }];
+  assert.equal(exerciseCount(events), 3);
+  assert.equal(exerciseCount([]), 0);
+});
 
 test("uses only complete, unbounded engine variations at the same depth", () => {
   const lines = engineLines(2);

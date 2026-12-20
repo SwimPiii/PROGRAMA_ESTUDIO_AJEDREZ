@@ -34,7 +34,7 @@ service cloud.firestore {
     match /ranking/{userId} {
       allow read: if request.auth != null;
       allow create, update: if owns(userId) &&
-        request.resource.data.keys().hasOnly(['profileId', 'name', 'generation', 'revision', 'moveScore', 'positionScore']) &&
+        request.resource.data.keys().hasOnly(['profileId', 'name', 'generation', 'revision', 'moveScore', 'positionScore', 'exerciseCount']) &&
         request.resource.data.keys().hasAll(['profileId', 'name', 'generation', 'revision', 'moveScore', 'positionScore']) &&
         request.resource.data.profileId is string &&
         request.resource.data.name is string &&
@@ -43,6 +43,8 @@ service cloud.firestore {
         request.resource.data.moveScore is int &&
         request.resource.data.positionScore is int &&
         request.resource.data.positionScore >= 0 &&
+        (!('exerciseCount' in request.resource.data) ||
+          (request.resource.data.exerciseCount is int && request.resource.data.exerciseCount >= 0)) &&
         selected(userId, request.resource.data.profileId) &&
         get(/databases/$(database)/documents/users/$(userId)/profiles/$(request.resource.data.profileId)).data.status == 'ready' &&
         get(/databases/$(database)/documents/users/$(userId)/profiles/$(request.resource.data.profileId)).data.name == request.resource.data.name &&
