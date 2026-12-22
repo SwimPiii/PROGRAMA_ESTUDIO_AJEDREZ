@@ -609,7 +609,7 @@ async function ensureStockfishReady() {
     if (sfWorker && sfReady) return sfWorker;
     // 1) Intento directo local principal
     try {
-        sfWorker = new Worker('engine/stockfish.js');
+        sfWorker = new Worker('engine/stockfish-19-lite-single.js');
         await waitForUciOk(sfWorker, 3000);
         sfReady = true; return sfWorker;
     } catch (_) {

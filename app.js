@@ -652,7 +652,7 @@
   });
 
   async function analyze(fen, count, milliseconds, background = null) {
-    if (!background && !worker) worker = new Worker("engine/stockfish.js");
+    if (!background && !worker) worker = new Worker("engine/stockfish-19-lite-single.js");
     const engine = background ? background.engine : worker;
     const lineCount = Math.min(count, new Chess(fen).moves().length);
     return new Promise((resolve, reject) => {
@@ -836,7 +836,7 @@
     const controller = new AbortController();
     const promise = Promise.resolve().then(async () => {
       if (controller.signal.aborted) throw new Error("Preparación cancelada.");
-      const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+      const background = { signal: controller.signal, engine: new Worker("engine/stockfish-19-lite-single.js") };
       const terminate = () => background.engine.terminate();
       controller.signal.addEventListener("abort", terminate, { once: true });
       try { return await prepareRandomPosition(session, catalog, cloudUid, background); }
@@ -869,7 +869,7 @@
         if (candidate.game_over()) throw new Error("La posición guardada para repasar ya no tiene movimientos disponibles.");
         if (!ChessReview.onlyPlayableMove(candidate)) {
           const controller = new AbortController();
-          const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+          const background = { signal: controller.signal, engine: new Worker("engine/stockfish-19-lite-single.js") };
           try {
             const found = await analyze(candidate.fen(), 3, candidateAnalysisMs, background);
             if (!ChessReview.isImmediateRecapture(review.captureSquare, found[0].uci)) {
@@ -892,7 +892,7 @@
           prepared = result.value;
         } else {
           const controller = new AbortController();
-          const background = { signal: controller.signal, engine: new Worker("engine/stockfish.js") };
+          const background = { signal: controller.signal, engine: new Worker("engine/stockfish-19-lite-single.js") };
           try { prepared = await prepareRandomPosition(session, catalog, cloudUid, background); }
           finally { if (!background.retained) background.engine.terminate(); }
         }
@@ -969,7 +969,7 @@
     }
     $("analysis-status").textContent = "Stockfish está analizando una línea…";
     try {
-      const engine = new Worker("engine/stockfish.js");
+      const engine = new Worker("engine/stockfish-19-lite-single.js");
       analysisWorker = engine;
       const fen = chess.fen();
       const side = chess.turn();
