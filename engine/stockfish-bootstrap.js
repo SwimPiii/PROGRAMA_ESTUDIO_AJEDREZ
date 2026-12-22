@@ -15,7 +15,7 @@
   }
   // Orden de prueba: builds locales (relativos al propio worker) luego CDNs
   tryImport([
-    './stockfish.js',           // build local principal (recom.)
+    './stockfish-19-lite-single.js',           // build local principal (recom.)
     './stockfish.wasm.js',      // alternativo WASM JS local
     './stockfish.engine.js',    // nombre alternativo JS local
     // CDNs (varias opciones por compatibilidad)
