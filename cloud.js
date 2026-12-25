@@ -6,11 +6,13 @@
     appId: "1:522075340853:web:45fb0c2541eccec06e717c"
   };
   const sdkUrl = "https://www.gstatic.com/firebasejs/11.10.0/";
+  // UI entitlement only. Firestore continues to authorize all data by authenticated UID.
+  const exportAccountHash = "d9d67fd82615976c70ef647a87eab7216926764f97d8c385742d59ae8d905204";
   function createCloud(loadSdk = () => Promise.all([
     import(sdkUrl + "firebase-app.js"),
     import(sdkUrl + "firebase-auth.js"),
     import(sdkUrl + "firebase-firestore.js")
-  ])) {
+  ]), allowedExportHash = exportAccountHash) {
   let connection;
 
   async function connect() {
@@ -41,6 +43,16 @@
     const client = await connect();
     await client.auth.authStateReady();
     return client.auth.currentUser ? client.auth.currentUser.uid : null;
+  }
+
+  async function canExportSession(uid) {
+    const client = await connect();
+    const user = client.auth.currentUser;
+    if (!user || user.uid !== uid || !user.email) return false;
+    const data = new TextEncoder().encode(user.email.trim().toLowerCase());
+    const digest = await crypto.subtle.digest("SHA-256", data);
+    const hash = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    return client.auth.currentUser === user && hash === allowedExportHash;
   }
 
   function refs(client, uid, id, generation) {
@@ -320,7 +332,7 @@
     await batch.commit();
   }
 
-  return { signIn, signOut, currentUser, list, accountProfile, bindProfile, load, create, saveDecision, reset, publishRanking, ranking,
+  return { signIn, signOut, currentUser, canExportSession, list, accountProfile, bindProfile, load, create, saveDecision, reset, publishRanking, ranking,
     catalogAdmin, catalogInfo, catalogBlock, uploadCatalogBlocks, catalogVersionPublished, publishCatalog };
   }
   if (typeof module !== "undefined" && module.exports) module.exports = createCloud;

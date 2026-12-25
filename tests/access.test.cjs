@@ -22,6 +22,7 @@ async function setup(overrides = {}, environment = {}) {
   }
   const cloud = {
     currentUser: async () => null,
+    canExportSession: async () => false,
     signIn: async () => "uid",
     signOut: async () => {},
     accountProfile: async () => "profile",
@@ -54,6 +55,9 @@ test("training requires an authenticated, loaded profile and sign-out blocks it 
   assert.equal(elements.has("btn-db"), false);
   assert.equal(elements.has("cloud-resume"), false);
   assert.equal(elements.get("training-setup").hidden, true);
+  assert.equal(elements.get("coach-export-history").hidden, true);
+  assert.equal(elements.get("coach-export-current").hidden, true);
+  assert.equal(elements.get("coach-notes-panel").hidden, true);
   assert.equal(elements.get("start").disabled, true);
   await click("start");
   assert.match(elements.get("home-error").textContent, /Inicia sesión/);
@@ -222,6 +226,7 @@ test("asks before starting the clock and reveals and saves the evaluation after 
     ChessCatalog: { chooseBlock: () => 0, gamesIn: () => ["game"] }
   };
   const { elements, click } = await setup({
+    canExportSession: async () => true,
     catalogInfo: async () => ({ version: "v", counts: [1] }),
     catalogBlock: async () => "game",
     saveDecision: async (uid, id, info, event) => { saved.push(event); return { ...info, revision: info.revision + 1 }; },
@@ -239,6 +244,8 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   assert.equal(intervals, 0);
   assert.equal(saved.length, 0);
   for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+  assert.equal(elements.get("coach-notes-panel").hidden, false);
+  elements.get("coach-notes").value = "Controlar el centro";
   click("position-white");
   assert.equal(elements.get("position-choices").hidden, true);
   assert.equal(elements.get("position-result").hidden, true);
@@ -255,6 +262,14 @@ test("asks before starting the clock and reveals and saves the evaluation after 
   assert.equal(elements.get("position-score").textContent, 0);
   assert.equal(saved.length, 1);
   assert.equal(saved[0].exerciseEnd, true);
+  assert.equal(saved[0].coach.playerMove.san, "e4");
+  assert.equal(saved[0].coach.notes, "Controlar el centro");
+  assert.equal(saved[0].coach.engine.scoreBefore.value, 10);
+  assert.equal(saved[0].coach.engine.scoreAfter.value, 10);
+  assert.deepEqual(Array.from(saved[0].coach.engine.alternatives[0].pvUci), ["e2e4"]);
+  assert.equal(elements.get("coach-export-current").hidden, false);
+  assert.equal(elements.get("coach-export-history").hidden, false);
+  assert.equal(elements.get("coach-notes-panel").hidden, true);
   assert.equal(saved[0].lastMove, null);
   assert.equal(saved[0].positionEvaluation.choice, "white");
   assert.equal(saved[0].positionEvaluation.actual, "equal");
@@ -338,6 +353,9 @@ test("prefetches while playing, retains dynamic reviews and displays Black's eva
   await boardClick("e7");
   await boardClick("e5");
   await new Promise(resolve => setImmediate(resolve));
+  assert.equal(saved[0].coach, undefined);
+  assert.equal(elements.get("coach-export-current").hidden, true);
+  assert.equal(elements.get("coach-notes-panel").hidden, true);
   assert.equal(saved[0].positionEvaluation.delta, 2);
   assert.deepEqual({ ...saved[0].lastMove }, { from: "e7", to: "e5" });
   assert.match(elements.get("result-lines").children[0].children[2].textContent, /-0\.50/);

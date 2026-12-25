@@ -177,3 +177,40 @@ test("counts complete sequences as exercises while scoring every decision", () =
   assert.equal(summary.points, 29);
   assert.throws(() => summarizeSession(session, events.slice(0, -1), 1026, "2026-01-01T11:00:00Z"), /incompleta/);
 });
+
+
+test("engine variations preserve UCI moves for all alternatives", () => {
+  const lines = engineLines(2);
+  lines.add("info depth 15 multipv 1 score cp 48 pv e2e4 e7e5 g1f3");
+  lines.add("info depth 15 multipv 2 score cp 35 pv d2d4 d7d5");
+  assert.deepEqual(lines.result()[0].pv, ["e2e4", "e7e5", "g1f3"]);
+  assert.deepEqual(lines.result()[1].pv, ["d2d4", "d7d5"]);
+});
+
+test("exports every result including timeouts, excludes other sessions and private source data", () => {
+  const { coachSession } = require("../training.js");
+  const date = "2026-12-25T22:00:00Z";
+  const metadata = { startedAt: date, seconds: 180, total: 3, side: "random", range: { start: 20, end: 40 } };
+  const base = { date, exerciseEnd: true, fen: "4k3/8/8/8/8/8/8/4K3 b - - 0 25", sessionId: "s", pgn: "private source", positionEvaluation: { choice: "equal", actual: "equal", delta: 2, score: cp(0) } };
+  const events = [
+    { ...base, exerciseId: "1", outcome: "correct", grade: "best", delta: 12, coach: { session: metadata, playerMove: { san: "Kf7", uci: "e8f7" }, notes: "reasoning", evaluationMs: 2000, decisionMs: 5000, engine: { scoreBefore: cp(0), scoreAfter: cp(0) } } },
+    { ...base, exerciseId: "2", outcome: "incorrect", grade: "incorrect", delta: -7, coach: { session: metadata, playerMove: { san: "Kd7", uci: "e8d7" } } },
+    { ...base, exerciseId: "3", outcome: "timeout", grade: "timeout", delta: -10, coach: { session: metadata, decisionMs: 180000 } },
+    { ...base, exerciseId: "4", sessionId: "other", outcome: "correct", coach: { session: metadata } }
+  ];
+  const result = coachSession(events, "s", { endScore: 995 }, null, date);
+  assert.equal(result.session.complete, true);
+  assert.equal(result.session.completedExercises, 3);
+  assert.equal(result.session.correct, 1);
+  assert.equal(result.session.errors, 1);
+  assert.equal(result.session.timeouts, 1);
+  assert.equal(result.session.points, -5);
+  assert.equal(result.exercises[0].moveNumber, 25);
+  assert.equal(result.exercises[0].side, "b");
+  assert.equal(result.exercises[0].notesBeforeAnswer, "reasoning");
+  assert.equal(result.exercises[2].playerMove, null);
+  assert.equal(result.exercises[2].decisionMs, 180000);
+  assert.equal(JSON.stringify(result).includes("private source"), false);
+  assert.equal(coachSession(events.slice(0, 2), "s", null, null, date).session.complete, false);
+  assert.throws(() => coachSession([{ ...base, coach: undefined }], "s", null, null, date), /No hay ejercicios/);
+});

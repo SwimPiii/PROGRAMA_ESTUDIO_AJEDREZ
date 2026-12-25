@@ -4,7 +4,7 @@ const { webcrypto } = require("node:crypto");
 global.crypto = webcrypto;
 const createCloud = require("../cloud.js");
 
-function fakeSdk() {
+function fakeSdk(allowedExportHash) {
   const docs = new Map();
   const auth = { currentUser: null, authStateReady: async () => {} };
   const flags = { failBatch: false, failAfterCommit: false };
@@ -61,13 +61,13 @@ function fakeSdk() {
   const authSdk = {
     getAuth: () => auth,
     signInWithEmailAndPassword: async (unused, email) => {
-      auth.currentUser = { uid: email };
+      auth.currentUser = { uid: email, email };
       return { user: auth.currentUser };
     },
     signOut: async () => { auth.currentUser = null; }
   };
   return {
-    cloud: createCloud(async () => [{ initializeApp: () => ({}) }, authSdk, db]),
+    cloud: createCloud(async () => [{ initializeApp: () => ({}) }, authSdk, db], allowedExportHash),
     flags, docs
   };
 }
@@ -191,4 +191,36 @@ test("publishes catalog only after blocks are written", async () => {
   assert.equal((await cloud.catalogInfo("owner")).version, "first");
   assert.equal(await cloud.catalogVersionPublished("owner", "second"), false);
   await assert.rejects(cloud.catalogBlock("owner", "second", 0), /Falta un bloque/);
+});
+
+
+test("export entitlement matches only the authenticated account, including restored and signed-out states", async () => {
+  const { createHash } = require("node:crypto");
+  const hash = createHash("sha256").update("coach@example.test").digest("hex");
+  const { cloud } = fakeSdk(hash);
+  assert.equal(await cloud.canExportSession("coach@example.test"), false);
+  const uid = await cloud.signIn("Coach@Example.test", "unused");
+  assert.equal(await cloud.canExportSession(uid), true);
+  assert.equal(await cloud.canExportSession("different-uid"), false);
+  assert.equal(await cloud.canExportSession(await cloud.currentUser()), true);
+  await cloud.signOut();
+  assert.equal(await cloud.canExportSession(uid), false);
+  const other = await cloud.signIn("admin@example.test", "unused");
+  assert.equal(await cloud.canExportSession(other), false);
+});
+
+test("preserves a coach export record in the selected private profile without including the PGN", async () => {
+  const { cloud } = fakeSdk();
+  const uid = await cloud.signIn("example@example.test", "unused");
+  const id = await cloud.create(uid, "Perfil", { events: [], sessions: [] });
+  const before = await cloud.load(uid, id);
+  const event = { id: "coach1", delta: 12, date: "2026-12-25T22:00:00Z", pgn: "private source game", coach: {
+    notes: "reasoning", playerMove: { san: "e4", uci: "e2e4" }, engine: { alternatives: [{ pvUci: ["e2e4", "e7e5"] }] }
+  } };
+  await cloud.saveDecision(uid, id, before.info, event, null);
+  const restored = await cloud.load(uid, id);
+  assert.deepEqual(restored.events[0].coach, event.coach);
+  assert.equal(restored.events[0].pgn, undefined);
+  await cloud.signIn("other@example.test", "unused");
+  await assert.rejects(cloud.load(uid, id), /sesión ha cambiado/);
 });

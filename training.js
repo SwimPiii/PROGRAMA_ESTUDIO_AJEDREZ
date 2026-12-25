@@ -21,7 +21,7 @@
             index < 1 || index > count || !Number.isInteger(value)) return;
         if (nextDepth < depth) return;
         if (nextDepth > depth) { depth = nextDepth; pending = new Map(); }
-        pending.set(index, { uci: parts[p + 1], score: { type: parts[s + 1], value }, depth });
+        pending.set(index, { uci: parts[p + 1], score: { type: parts[s + 1], value }, depth, pv: parts.slice(p + 1).filter(move => /^[a-h][1-8][a-h][1-8][qrbn]?$/.test(move)).slice(0, 40) });
         if (pending.size === count) complete = Array.from({ length: count }, (_, i) => pending.get(i + 1));
       },
       result() { return complete; }
@@ -147,7 +147,44 @@
     }
     return summary;
   }
-  const api = { positionLabels, engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, exerciseCount, resetProfile, eventDate, summarizeSession };
+  // Export only explicitly selected session events. Historical events missing detail stay null.
+  function coachSession(events, id, summary, live, exportedAt) {
+    const group = events.filter(event => event.sessionId === id);
+    if (!group.length || !group.some(event => event.coach)) throw new Error("No hay ejercicios exportables de esta sesión.");
+    const first = group[0], last = group[group.length - 1];
+    const metadata = first.coach?.session || live || summary || {};
+    const entries = group.map((event, index) => {
+      const coach = event.coach || {};
+      const fen = event.fen || null;
+      const fields = fen ? fen.split(" ") : [];
+      const side = fields[1] === "b" || fields[1] === "w" ? fields[1] : null;
+      return { index: index + 1, exerciseId: event.exerciseId || null, date: event.date,
+        fen, side, moveNumber: fields.length === 6 ? Number(fields[5]) : null,
+        seenBefore: event.seen ?? null, lastMove: event.lastMove || null,
+        positionEvaluation: event.positionEvaluation || null, playerMove: coach.playerMove || null,
+        notesBeforeAnswer: coach.notes || null, evaluationMs: coach.evaluationMs ?? null,
+        decisionMs: coach.decisionMs ?? null, result: { outcome: event.outcome, grade: event.grade, points: event.delta },
+        engine: coach.engine || null };
+    });
+    const completed = group.filter(event => event.exerciseEnd).length;
+    const planned = metadata.total ?? null;
+    return { schema: "mister-chess-session", version: 1, exportedAt,
+      scorePerspective: "white", scoreUnits: { cp: "centipawns", mate: "mate in moves" },
+      session: { id, startedAt: metadata.startedAt || null, lastExerciseAt: last.date,
+        plannedExercises: planned, completedExercises: completed, complete: !!summary || (planned !== null && completed === planned),
+        decisionLimitSeconds: metadata.seconds ?? null, side: metadata.side || null, moveRange: metadata.range || null,
+        correct: group.filter(event => event.outcome === "correct").length,
+        errors: group.filter(event => event.outcome === "incorrect").length,
+        timeouts: group.filter(event => event.outcome === "timeout").length,
+        positionEvaluation: { exact: group.filter(event => event.positionEvaluation?.delta === 2).length,
+          partial: group.filter(event => event.positionEvaluation?.delta === 1).length,
+          incorrect: group.filter(event => event.positionEvaluation?.delta === -1).length },
+        thinkingTimeMs: entries.reduce((sum, entry) => sum + (entry.evaluationMs || 0) + (entry.decisionMs || 0), 0),
+        recordedTimeExercises: entries.filter(entry => entry.evaluationMs !== null && entry.decisionMs !== null).length,
+        points: group.reduce((sum, event) => sum + event.delta, 0),
+        endScore: summary?.endScore ?? null }, exercises: entries };
+  }
+  const api = { positionLabels, engineLines, whiteScore, gradePosition, positionScore, gradeMove, timeout, pruneHistory, exerciseCount, resetProfile, eventDate, summarizeSession, coachSession };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ChessTraining = api;
 })(globalThis);

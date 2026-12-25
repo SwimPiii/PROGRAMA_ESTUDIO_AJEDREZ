@@ -33,6 +33,7 @@
   let localPending = false;
   let resetting = false;
   let cloudUid = null;
+  let coachAccess = false;
   let cloudId = null;
   let cloudInfo = null;
   let cloudPending = null;
@@ -142,6 +143,7 @@
       $("profile-summary").textContent = "";
       $("history").hidden = true;
       $("session-history").hidden = true;
+      renderCoachHistory();
       return;
     }
     $("score").textContent = score(profile);
@@ -161,6 +163,80 @@
       row.append(label, points); return row;
     }));
     renderSessionHistory(profile.sessions);
+    renderCoachHistory();
+  }
+  function renderCoachHistory() {
+    const panel = $("coach-export-history"), select = $("coach-session-select");
+    const previous = select.value;
+    if (!coachAccess || !cloudUid || !cloudId || !profile) {
+      panel.hidden = true;
+      select.replaceChildren();
+      $("coach-home-status").textContent = "";
+      return;
+    }
+    const groups = new Map();
+    for (const event of profile.events) {
+      if (!event.sessionId || !event.coach) continue;
+      const group = groups.get(event.sessionId) || { count: 0, date: event.date };
+      group.count++; group.date = event.date;
+      groups.set(event.sessionId, group);
+    }
+    const ids = [...groups.keys()].reverse();
+    select.replaceChildren(...ids.map(id => {
+      const group = groups.get(id), complete = profile.sessions.some(item => item.id === id);
+      return new Option(`${new Date(group.date).toLocaleString("es-ES")} · ${group.count} ejercicios${complete ? "" : " (parcial)"}`, id);
+    }));
+    if (ids.length) select.value = ids.includes(previous) ? previous : ids[0];
+    panel.hidden = ids.length === 0;
+  }
+  async function downloadCoachSession(id, status) {
+    if (!coachAccess || !cloudUid || !cloudId || !profile || !id) return;
+    const uid = cloudUid, selectedProfile = cloudId;
+    try {
+      if (!(await ChessCloud.canExportSession(uid)) || uid !== cloudUid || selectedProfile !== cloudId || !coachAccess || !profile) {
+        status.textContent = "La cuenta ha cambiado. Inicia sesión de nuevo para exportar.";
+        return;
+      }
+      const live = session?.id === id ? session : null;
+      const summary = profile.sessions.find(item => item.id === id);
+      const data = ChessTraining.coachSession(profile.events, id, summary, live, new Date().toISOString());
+      const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `ajedrez-${data.session.lastExerciseAt.slice(0, 10)}-${id.slice(0, 8)}.json`;
+      document.body.appendChild(link);
+      try { link.click(); } finally { link.remove(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+      status.textContent = "Archivo preparado. Puedes compartirlo con Mister Chess.";
+    } catch (error) { status.textContent = "No se pudo exportar la sesión: " + errorText(error); }
+  }
+  $("coach-export-saved").addEventListener("click", () => downloadCoachSession($("coach-session-select").value, $("coach-home-status")));
+  $("coach-export-current").addEventListener("click", () => {
+    if (phase === "result" || phase === "analysis") downloadCoachSession(session?.id, $("coach-export-status"));
+  });
+  function coachDecisionTime() {
+    if (!coachAccess || !currentPosition || currentPosition.decisionStartedAt == null) return;
+    currentPosition.decisionMs = Math.min(session.seconds * 1000, (currentPosition.decisionMs || 0) + Math.max(0, Date.now() - currentPosition.decisionStartedAt));
+    currentPosition.decisionStartedAt = null;
+  }
+  function coachEngineLine(line, side) {
+    return { uci: line.uci, san: line.san || null, score: ChessTraining.whiteScore(line.score, side), depth: line.depth,
+      pvUci: line.pv || [line.uci] };
+  }
+  function coachRecord(played, evaluation, playedSource) {
+    const side = chess.turn();
+    const uci = played ? played.from + played.to + (played.promotion || "") : null;
+    return { session: { startedAt: session.startedAt, seconds: session.seconds, total: session.total, side: session.side,
+          range: { start: session.range.start, end: Number.isFinite(session.range.end) ? session.range.end : null } },
+      playerMove: played ? { san: played.san, uci } : null,
+      notes: currentPosition.notes || null, evaluationMs: currentPosition.evaluationMs ?? null,
+      decisionMs: currentPosition.decisionMs ?? null,
+      engine: { name: solutions[0].engineName || null, build: "engine/stockfish-19-lite-single.js", sourceRef: "stockfish.js ddugovic-250718",
+        scoreBefore: ChessTraining.whiteScore(solutions[0].score, side),
+        alternatives: solutions.map(line => coachEngineLine(line, side)),
+        scoreAfter: evaluation ? ChessTraining.whiteScore(evaluation, side) : null,
+        playedDepth: playedSource?.depth ?? null, playedPvUci: playedSource?.pv ?? null,
+        playedEvaluationSource: playedSource?.kind ?? null } };
   }
   function percent(session) { return Math.round(session.correct * 100 / session.total); }
   function signed(value) { return `${value > 0 ? "+" : ""}${value}`; }
@@ -371,6 +447,7 @@
   }
   async function enterCloudAccount(uid) {
     cloudUid = uid;
+    coachAccess = false;
     cloudId = null;
     cloudInfo = null;
     profile = null;
@@ -382,6 +459,7 @@
     $("cloud-login").hidden = true;
     $("cloud-account").hidden = false;
     $("cloud-panel").open = true;
+    try { coachAccess = !!(await ChessCloud.canExportSession(uid)); } catch (_) { coachAccess = false; }
     const assigned = await ChessCloud.accountProfile(uid);
     if (assigned) {
       await selectCloudProfile(assigned);
@@ -468,6 +546,12 @@
     try {
       await ChessCloud.signOut();
       cloudUid = null;
+      coachAccess = false;
+      session = null;
+      $("coach-notes").value = "";
+      $("coach-notes-panel").hidden = true;
+      $("coach-export-current").hidden = true;
+      $("coach-export-status").hidden = true;
       cloudId = null;
       cloudInfo = null;
       profile = null;
@@ -563,6 +647,7 @@
   function startTimer() {
     stopTimer();
     deadline = Date.now() + remaining * 1000;
+    if (coachAccess) currentPosition.decisionStartedAt = Date.now();
     const tick = () => {
       remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       showTime(remaining);
@@ -585,13 +670,18 @@
     row.append(dot, text, evaluation);
     return row;
   }
-  function finishExercise(result, played, evaluation) {
+  function finishExercise(result, played, evaluation, playedSource = null) {
     if (phase !== "answering" && phase !== "evaluating") return;
+    if (coachAccess) {
+      coachDecisionTime();
+      if (currentPosition.notes === undefined) currentPosition.notes = $("coach-notes").value.trim().slice(0, 2000);
+    }
     stopTimer();
     phase = "result";
     session.completed++;
     const { outcome, delta, grade } = result;
     const event = { id: crypto.randomUUID(), date: ChessTraining.eventDate(profile, Date.now()), delta, outcome, grade, sessionId: session.id, exerciseId: currentPosition.exerciseId, exerciseEnd: true, fen: currentPosition.fen, seen: currentPosition.seen, captureSquare: currentPosition.captureSquare, lastMove: currentPosition.lastMove, positionEvaluation: currentPosition.positionEvaluation };
+    if (coachAccess) event.coach = coachRecord(played, evaluation, playedSource);
     if (outcome !== "correct") event.pgn = currentPosition.raw;
     profile.events.push(event);
     let summary = null;
@@ -625,6 +715,9 @@
       $("position-result").replaceChildren(heading, detail);
       $("position-result").hidden = false;
     }
+    $("coach-notes-panel").hidden = true;
+    $("coach-export-current").hidden = !coachAccess;
+    $("coach-export-status").hidden = !coachAccess;
     $("next").textContent = session.completed >= session.total ? "Finalizar entrenamiento →" : "Siguiente ejercicio →";
     $("next").hidden = false;
     $("next").disabled = localPending;
@@ -658,6 +751,7 @@
     return new Promise((resolve, reject) => {
       const lines = ChessTraining.engineLines(lineCount);
       let stage = "uci";
+      let engineName = null;
       let finished = false;
       const guard = setTimeout(() => fail(new Error("Stockfish no respondió a tiempo.")), milliseconds + 15000);
       function cleanup() {
@@ -674,7 +768,9 @@
         const data = typeof event.data === "string" ? event.data : event.data && event.data.data;
         if (typeof data !== "string") return;
         for (const line of data.split(/\r?\n/)) {
-          if (stage === "uci" && line.startsWith("uciok")) {
+          if (stage === "uci" && line.startsWith("id name ")) {
+            engineName = line.slice(8).trim();
+          } else if (stage === "uci" && line.startsWith("uciok")) {
             stage = "ready";
             engine.postMessage(`setoption name MultiPV value ${lineCount}`);
             engine.postMessage("ucinewgame");
@@ -695,6 +791,7 @@
                 const parsed = temp.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] });
                 if (!parsed) throw new Error("Stockfish devolvió un movimiento inválido.");
                 move.san = parsed.san;
+                move.engineName = engineName;
               }
               resolve(result);
             } catch (error) { reject(error); }
@@ -713,7 +810,7 @@
   function deepenPosition(prepared, signal, engine) {
     const fen = prepared.position.candidate.fen();
     const lines = ChessTraining.engineLines(prepared.found.length);
-    let stage = "uci", stopped = false;
+    let stage = "uci", stopped = false, engineName = null;
     let guard = setTimeout(() => fail("Stockfish no respondió al iniciar el análisis adicional."), 30000);
     const stop = () => {
       if (stopped) return;
@@ -736,7 +833,9 @@
       const data = typeof event.data === "string" ? event.data : event.data && event.data.data;
       if (typeof data !== "string") return;
       for (const line of data.split(/\r?\n/)) {
-        if (stage === "uci" && line.startsWith("uciok")) {
+        if (stage === "uci" && line.startsWith("id name ")) {
+          engineName = line.slice(8).trim();
+        } else if (stage === "uci" && line.startsWith("uciok")) {
           stage = "ready";
           engine.postMessage(`setoption name MultiPV value ${prepared.found.length}`);
           engine.postMessage("isready");
@@ -757,7 +856,7 @@
               const temp = new Chess(fen);
               const played = temp.move({ from: move.uci.slice(0, 2), to: move.uci.slice(2, 4), promotion: move.uci[4] });
               if (!played) throw new Error("Stockfish devolvió un movimiento inválido.");
-              return { ...move, san: played.san };
+              return { ...move, san: played.san, engineName: engineName || prepared.found[0].engineName || null };
             });
             prepared.found = parsed;
           } catch (error) { fail("Stockfish devolvió un análisis inválido."); return; }
@@ -849,6 +948,12 @@
   }
   async function nextExercise() {
     phase = "preparing"; setBusy(true); stopTimer();
+    $("coach-notes-panel").hidden = true;
+    $("coach-notes").value = "";
+    $("coach-notes").disabled = false;
+    $("coach-export-current").hidden = true;
+    $("coach-export-status").hidden = true;
+    $("coach-export-status").textContent = "";
     $("open-analysis").hidden = true;
     $("next").hidden = true; $("result-lines").replaceChildren();
     $("position-choices").hidden = true;
@@ -910,6 +1015,7 @@
       updateExerciseLabel();
       renderBoard();
       phase = "position-evaluation";
+      if (coachAccess) { currentPosition.evaluationStartedAt = Date.now(); $("coach-notes-panel").hidden = false; }
       remaining = session.seconds;
       showTime(remaining);
       $("result-title").textContent = "Evalúa la posición";
@@ -933,6 +1039,7 @@
       livePosition.stop();
       solutions = livePosition.found;
       livePosition = null;
+      if (coachAccess) currentPosition.evaluationMs = Math.max(0, Date.now() - currentPosition.evaluationStartedAt);
       currentPosition.positionEvaluation = ChessTraining.gradePosition(solutions[0].score, chess.turn(), choice);
       $("position-choices").hidden = true;
       phase = "answering";
@@ -1112,6 +1219,11 @@
     try { move = chess.move({ from: selected, to: coord, promotion: "q" }); } catch (error) { move = null; }
     selected = null;
     if (!move) { boardStatus.textContent = "Movimiento ilegal. Prueba otra casilla."; renderBoard(); return; }
+    if (coachAccess) {
+      coachDecisionTime();
+      currentPosition.notes = $("coach-notes").value.trim().slice(0, 2000);
+      $("coach-notes").disabled = true;
+    }
     stopTimer();
     phase = "evaluating"; setBusy(true);
     const moveFen = chess.fen();
@@ -1122,19 +1234,22 @@
     boardStatus.textContent = "Valorando tu jugada…";
     try {
       const found = solutions.find(solution => solution.uci === move.from + move.to + (move.promotion || ""));
-      let evaluation;
-      if (found) evaluation = found.score;
-      else if (isMate) evaluation = { type: "mate", value: 1 };
-      else if (isDraw) evaluation = { type: "cp", value: 0 };
+      let evaluation, playedSource;
+      const playedUci = move.from + move.to + (move.promotion || "");
+      if (found) { evaluation = found.score; playedSource = { kind: "multipv", depth: found.depth, pv: found.pv || [playedUci] }; }
+      else if (isMate) { evaluation = { type: "mate", value: 1 }; playedSource = { kind: "terminal", pv: [playedUci] }; }
+      else if (isDraw) { evaluation = { type: "cp", value: 0 }; playedSource = { kind: "terminal", pv: [playedUci] }; }
       else {
         const answer = await analyze(moveFen, 1, moveAnalysisMs);
         evaluation = { type: answer[0].score.type, value: -answer[0].score.value };
+        playedSource = { kind: "after-move", depth: answer[0].depth, pv: [playedUci, ...(answer[0].pv || [answer[0].uci])] };
       }
       const isBest = solutions[0].uci === move.from + move.to + (move.promotion || "");
       const result = ChessTraining.gradeMove(solutions[0].score, evaluation, isBest);
-      finishExercise(result, move, evaluation);
+      finishExercise(result, move, evaluation, playedSource);
     } catch (error) {
       phase = "answering";
+      if (coachAccess) { currentPosition.notes = undefined; $("coach-notes").disabled = false; }
       boardStatus.textContent = "No se pudo valorar la jugada: " + errorText(error) + ". Inténtalo de nuevo.";
       startTimer();
     } finally { if (phase !== "preparing") setBusy(false); }

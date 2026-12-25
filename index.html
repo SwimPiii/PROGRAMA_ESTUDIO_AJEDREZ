@@ -86,6 +86,7 @@
         <button id="reset-profile" class="button secondary reset-button" type="button" disabled>Reiniciar estadísticas</button>
         <details id="history" hidden><summary>Ver historial por día</summary><div id="history-list" class="history-list"></div></details>
         <details id="session-history" hidden><summary>Ver evolución de entrenamientos</summary><p class="hint">Porcentaje de aciertos en las últimas 20 sesiones terminadas.</p><svg id="session-chart" class="session-chart" viewBox="0 0 360 150" role="img" aria-label="Evolución del porcentaje de aciertos"></svg><div id="session-list" class="session-list"></div></details>
+        <details id="coach-export-history" hidden><summary>Exportar sesión para Mister Chess</summary><label for="coach-session-select">SESIÓN</label><select id="coach-session-select"></select><button id="coach-export-saved" class="button secondary wide" type="button">Extraer información (JSON)</button><p id="coach-home-status" class="hint" role="status"></p></details>
         <button id="start" class="button primary wide" type="button" disabled>Comenzar entrenamiento <span>→</span></button>
         <p id="home-error" class="error" role="alert"></p>
         </div>
@@ -106,6 +107,11 @@
         <aside class="card result-card">
           <p class="eyebrow">ANÁLISIS DE LA JUGADA</p><h2 id="result-title">Tu turno</h2>
           <p id="result-description">Selecciona la pieza y después su casilla de destino.</p>
+          <div id="coach-notes-panel" hidden>
+            <label for="coach-notes">RAZONAMIENTO ANTES DE RESPONDER (OPCIONAL)</label>
+            <textarea id="coach-notes" rows="4" maxlength="2000" placeholder="Amenazas, plan, candidatas y variantes calculadas"></textarea>
+            <p class="hint">Se guardará con tu respuesta, antes de ver la solución.</p>
+          </div>
           <div id="position-choices" class="position-choices" hidden>
             <button id="position-equal" class="button secondary" type="button">Igualdad</button>
             <button id="position-slightWhite" class="button secondary" type="button">Ligera ventaja blanca</button>
@@ -130,6 +136,8 @@
             <p class="hint">Mueve cualquier pieza legal para explorar otra línea. Adelante sigue la variante guardada o la mejor jugada del motor.</p>
             <button id="close-analysis" class="button secondary wide" type="button">Volver al resultado</button>
           </div>
+          <button id="coach-export-current" class="button secondary wide" type="button" hidden>Extraer sesión (JSON)</button>
+          <p id="coach-export-status" class="hint" role="status" hidden></p>
           <button id="next" class="button primary wide" type="button" hidden>Siguiente ejercicio <span>→</span></button>
           <details><summary>Ver partida completa</summary><pre id="game-log"></pre></details>
         </aside>
